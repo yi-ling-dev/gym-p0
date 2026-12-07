@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Staff {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("RECEPTIONIST")
+  phone        String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  checkIns     CheckIn[]
+  saleOrders   SaleOrder[]
+}
+
+model Member {
+  id             String       @id @default(cuid())
+  name           String
+  phone          String       @unique
+  gender         String?
+  birthDate      DateTime?
+  emergencyName  String?
+  emergencyPhone String?
+  healthNotes    String?
+  status         String       @default("ACTIVE")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  cards          MemberCard[]
+  bookings       Booking[]
+  saleOrders     SaleOrder[]
+}
+
+model CardProduct {
+  id             String       @id @default(cuid())
+  name           String
+  type           String
+  price          Float
+  totalTimes     Int?
+  totalSessions  Int?
+  validityDays   Int?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  memberCards    MemberCard[]
+  saleOrders     SaleOrder[]
+}
+
+model MemberCard {
+  id               String       @id @default(cuid())
+  memberId         String
+  productId        String
+  type             String
+  status           String       @default("ACTIVE")
+  remainingTimes   Int?
+  remainingSessions Int?
+  validFrom        DateTime     @default(now())
+  validTo          DateTime?
+  frozenDays       Int          @default(0)
+  frozenAt         DateTime?
+  createdAt        DateTime     @default(now())
+  member           Member       @relation(fields: [memberId], references: [id])
+  product          CardProduct  @relation(fields: [productId], references: [id])
+  bookings         Booking[]
+  saleOrders       SaleOrder[]
+  consumptions     Consumption[]
+
+  @@index([memberId])
+  @@index([status])
+}
+
+model ClassTemplate {
+  id         String    @id @default(cuid())
+  name       String
+  type       String    @default("GROUP")
+  coachId    String
+  coachName  String
+  durationMin Int      @default(60)
+  capacity   Int       @default(20)
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  schedules  Schedule[]
+}
+
+model Schedule {
+  id         String    @id @default(cuid())
+  templateId String
+  coachId    String
+  coachName  String
+  title      String
+  type       String
+  startAt    DateTime
+  endAt      DateTime
+  capacity   Int
+  bookedCount Int      @default(0)
+  status     String    @default("SCHEDULED")
+  createdAt  DateTime  @default(now())
+  template   ClassTemplate @relation(fields: [templateId], references: [id])
+  bookings   Booking[]
+  leaves     CoachLeave[]
+
+  @@index([startAt])
+  @@index([status])
+}
+
+model Booking {
+  id          String    @id @default(cuid())
+  scheduleId  String
+  memberId    String
+  memberCardId String
+  status      String    @default("BOOKED")
+  code        String    @unique
+  createdAt   DateTime  @default(now())
+  checkedInAt DateTime?
+  noShowAt    DateTime?
+  schedule    Schedule  @relation(fields: [scheduleId], references: [id])
+  member      Member    @relation(fields: [memberId], references: [id])
+  card        MemberCard @relation(fields: [memberCardId], references: [id])
+  checkIn     CheckIn?
+  consumptions Consumption[]
+
+  @@index([scheduleId])
+  @@index([memberId])
+  @@index([status])
+}
+
+model CheckIn {
+  id        String   @id @default(cuid())
+  bookingId String   @unique
+  operatorId String
+  at        DateTime @default(now())
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  operator  Staff    @relation(fields: [operatorId], references: [id])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  targetType String
+  targetId  String
+  type      String
+  title     String
+  content   String
+  read      Boolean  @default(false)
+  bizId     String?  // 关联业务对象ID（如请假申请ID），用于处理后精确标记已读
+  createdAt DateTime @default(now())
+
+  @@index([bizId])
+}
+
+model SaleOrder {
+  id          String   @id @default(cuid())
+  memberId    String
+  cardId      String
+  productId   String
+  amount      Float
+  operatorId  String
+  createdAt   DateTime @default(now())
+  member      Member      @relation(fields: [memberId], references: [id])
+  card        MemberCard  @relation(fields: [cardId], references: [id])
+  product     CardProduct @relation(fields: [productId], references: [id])
+  operator    Staff       @relation(fields: [operatorId], references: [id])
+}
+
+model Consumption {
+  id        String   @id @default(cuid())
+  cardId    String
+  bookingId String?
+  type      String
+  amount    Float    @default(0)
+  createdAt DateTime @default(now())
+  card      MemberCard @relation(fields: [cardId], references: [id])
+  booking   Booking?   @relation(fields: [bookingId], references: [id])
+}
+
+model CoachLeave {
+  id         String   @id @default(cuid())
+  coachId    String
+  coachName  String
+  scheduleId String
+  reason     String
+  status     String   @default("PENDING")
+  createdAt  DateTime @default(now())
+  schedule   Schedule @relation(fields: [scheduleId], references: [id])
+
+  @@index([coachId])
+}
