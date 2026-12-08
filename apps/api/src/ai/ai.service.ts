@@ -15,6 +15,23 @@ export const METRICS = [
   { key: 'churnRisk', label: '流失预警会员' },
 ]
 
+/**
+ * 周报字段的中文标签与单位。
+ * 周报是给店长看的，字段名和数值都必须直接可读，
+ * 因此传给模型和返回给前端的都是「累计营收: 14392 元」而不是 revenue: 14392。
+ */
+const REPORT_FIELDS: { key: string; label: string; unit: string }[] = [
+  { key: 'revenue', label: '累计营收', unit: '元' },
+  { key: 'newMembers', label: '新增会员', unit: '人' },
+  { key: 'bookings', label: '预约人次', unit: '人次' },
+  { key: 'checkIns', label: '签到人次', unit: '人次' },
+  { key: 'attendanceRate', label: '到课率', unit: '%' },
+  { key: 'noShows', label: '爽约人次', unit: '人次' },
+  { key: 'noShowRate', label: '爽约率', unit: '%' },
+  { key: 'cancellations', label: '取消人次', unit: '人次' },
+  { key: 'churnRisk', label: '流失预警会员', unit: '人' },
+]
+
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name)
@@ -136,9 +153,14 @@ export class AiService {
 
   async weeklyReport(staffId?: string) {
     const overview = await this.analytics.overview(7)
-    const details: Record<string, number> = {
-      ...overview.totals,
-      churnRisk: overview.churn.length,
+    const raw: Record<string, number> = { ...overview.totals, churnRisk: overview.churn.length }
+    // 转成中文标签 + 单位：模型看到的字段名就是最终展示文案，不会输出英文 key
+    const details: Record<string, string> = {}
+    for (const field of REPORT_FIELDS) {
+      const value = raw[field.key]
+      if (value === undefined) continue
+      // 百分比紧贴数字（62%），其余单位用空格分隔（14392 元）
+      details[field.label] = field.unit === '%' ? `${value}%` : `${value} ${field.unit}`
     }
     let report: string
     let degraded = false

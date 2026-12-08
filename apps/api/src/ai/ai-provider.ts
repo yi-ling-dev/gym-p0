@@ -75,13 +75,14 @@ export class MockAiProvider implements AiProvider {
   }
 
   async weeklyReport(details: Record<string, unknown>): Promise<string> {
-    const d = details as Record<string, number>
+    // 字段名已是中文标签 + 带单位（如「累计营收: 14392 元」），直接取用
+    const d = details as Record<string, string>
     return [
       `本周经营简报（AI 生成，需店长确认）`,
-      `1. 营收 ${d.revenue ?? 0} 元，新增会员 ${d.newMembers ?? 0} 人。`,
-      `2. 预约 ${d.bookings ?? 0} 人次，签到 ${d.checkIns ?? 0} 人次，到课率 ${d.attendanceRate ?? 0}%。`,
-      `3. 爽约 ${d.noShows ?? 0} 人次，爽约率 ${d.noShowRate ?? 0}%，建议前台对高风险会员进行回访。`,
-      `4. 流失预警名单 ${d.churnRisk ?? 0} 人，建议优先联系 30 天未到店会员。`,
+      `1. 营收 ${d['累计营收'] ?? '0 元'}，新增会员 ${d['新增会员'] ?? '0 人'}。`,
+      `2. 预约 ${d['预约人次'] ?? '0 人次'}，签到 ${d['签到人次'] ?? '0 人次'}，到课率 ${d['到课率'] ?? '0%'}。`,
+      `3. 取消 ${d['取消人次'] ?? '0 人次'}，爽约 ${d['爽约人次'] ?? '0 人次'}，爽约率 ${d['爽约率'] ?? '0%'}，建议前台对高风险会员进行回访。`,
+      `4. 流失预警名单 ${d['流失预警会员'] ?? '0 人'}，建议优先联系 30 天未到店会员。`,
     ].join('\n')
   }
 
@@ -204,7 +205,7 @@ export class HttpAiProvider implements AiProvider {
 
   async weeklyReport(details: Record<string, unknown>): Promise<string> {
     const fields = Object.entries(details)
-      .map(([key, value]) => `- ${key}: ${value}`)
+      .map(([key, value]) => `- ${key}：${value}`)
       .join('\n')
     return this.chat([
       {
@@ -215,6 +216,7 @@ export class HttpAiProvider implements AiProvider {
           '严禁编造或推算未提供的指标，包括但不限于：环比变化、客单价、课程类型占比、渠道来源、体验客户数、目标值、阈值对比。',
           '如果某个维度没有数据，就不要写，不要用"持平""略有下降"之类没有依据的表述。',
           '建议部分只允许基于已有数据做定性判断，并明确标注为建议。',
+          '全文必须使用中文：字段名沿用下方给出的中文名称，数值连同单位一起写，禁止出现英文指标名或英文缩写。',
         ].join('\n'),
       },
       { role: 'user', content: `本周经营数据（仅这些字段可用）：\n${fields}` },
