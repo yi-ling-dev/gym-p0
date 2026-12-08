@@ -7,7 +7,7 @@
 
     <div class="stat-grid three">
       <div class="stat-card clickable" :class="{ active: ledger === 'sales' }" style="--tone:#10b981" @click="ledger = 'sales'"><div class="icon icon-green"><el-icon :size="19"><Money /></el-icon></div><div class="label">销售总额</div><div class="value">¥{{ totalSales.toLocaleString() }}</div><div class="foot">点击查看销售流水</div></div>
-      <div class="stat-card clickable" :class="{ active: ledger === 'sales' }" style="--tone:#3b82f6" @click="ledger = 'sales'"><div class="icon icon-blue"><el-icon :size="19"><TrendCharts /></el-icon></div><div class="label">销售笔数</div><div class="value">{{ sales.length }}</div><div class="foot">{{ sales.length }} 笔成交</div></div>
+      <div class="stat-card" style="--tone:#3b82f6"><div class="icon icon-blue"><el-icon :size="19"><TrendCharts /></el-icon></div><div class="label">销售笔数</div><div class="value">{{ sales.length }}</div><div class="foot">客单价 ¥{{ avgAmount.toLocaleString() }}</div></div>
       <div class="stat-card clickable" :class="{ active: ledger === 'consumptions' }" style="--tone:#8b5cf6" @click="ledger = 'consumptions'"><div class="icon icon-purple"><el-icon :size="19"><List /></el-icon></div><div class="label">消耗记录</div><div class="value">{{ consumptions.length }}</div><div class="foot">点击查看扣次流水</div></div>
     </div>
 
@@ -50,6 +50,8 @@ const sales = ref<any[]>([])
 const consumptions = ref<any[]>([])
 const ledger = ref<'sales' | 'consumptions'>('sales')
 const totalSales = computed(() => sales.value.reduce((s, r) => s + Number(r.amount || 0), 0))
+// 客单价：总额 / 笔数，笔数为 0 时避免除零
+const avgAmount = computed(() => (sales.value.length ? Math.round(totalSales.value / sales.value.length) : 0))
 
 const consumptionType = (t: string) => ({ BOOK: '预约扣次', REFUND: '取消退还', NO_SHOW: '爽约扣次' }[t] || t)
 const typeBadge = (t: string) => ({ BOOK: 'badge-blue', REFUND: 'badge-green', NO_SHOW: 'badge-red' }[t] || 'badge-gray')
