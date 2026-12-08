@@ -13,28 +13,41 @@
 
     <el-tabs v-model="tab" class="ai-tabs">
       <el-tab-pane label="知识问答" name="ask">
-        <section class="panel">
+        <section class="panel chat-panel">
           <div class="panel-head">
-            <div><h2>门店政策问答</h2><div class="sub">从 {{ knowledge.length }} 条政策切片中检索，回答附带出处</div></div>
+            <div><h2>门店政策问答</h2><div class="sub">从 {{ knowledge.length }} 条政策切片中检索，回答附带出处 · 支持多轮对话</div></div>
+            <el-button link :icon="Delete" @click="clearChat">清空对话</el-button>
           </div>
-          <div class="panel-body">
-            <div class="ask-row">
-              <el-input v-model="question" placeholder="例如：年卡可以退吗？候补是怎么补位的？" size="large" @keyup.enter="ask" />
-              <el-button type="primary" size="large" :loading="loading" @click="ask">提问</el-button>
-            </div>
-            <div class="examples">
-              <el-button v-for="q in examples" :key="q" link size="small" @click="question = q; ask()">{{ q }}</el-button>
-            </div>
-            <div v-if="askResult" class="result-card">
-              <div class="result-head"><el-icon :size="16"><ChatDotRound /></el-icon><span>回答</span><el-tag size="small" type="success">已检索知识库</el-tag></div>
-              <div class="answer-text">{{ askResult.answer }}</div>
-              <div v-if="askResult.citations?.length" class="citation-row">
-                <span>出处：</span>
-                <el-tag v-for="c in askResult.citations" :key="c" size="small" type="warning">{{ c }}</el-tag>
+          <div class="chat-body" ref="chatBody">
+            <div v-if="!chat.length" class="chat-welcome">
+              <el-icon :size="38"><ChatDotRound /></el-icon>
+              <h3>你好，我是门店助手</h3>
+              <p>关于办卡、退费、预约、签到、私教的问题都可以问我，我会先从知识库检索再作答</p>
+              <div class="welcome-chips">
+                <el-button v-for="q in examples" :key="q" round size="small" @click="send(q)">{{ q }}</el-button>
               </div>
-              <div class="source-row">参考切片：{{ askResult.sources?.map((s: any) => s.title).join('、') }}</div>
             </div>
-            <div v-else class="empty"><el-icon :size="30"><ChatDotRound /></el-icon><span>输入问题，助手会先检索门店政策再作答</span></div>
+            <template v-else>
+              <div v-for="msg in chat" :key="msg.id" class="chat-row" :class="msg.role">
+                <div class="avatar">{{ msg.role === 'user' ? '我' : 'AI' }}</div>
+                <div class="bubble">
+                  <div class="bubble-text">{{ msg.text }}</div>
+                  <template v-if="msg.role === 'assistant' && msg.citations?.length">
+                    <div class="citation-row"><el-icon :size="12"><Document /></el-icon>出处：{{ msg.citations.join('、') }}</div>
+                  </template>
+                  <div class="bubble-time">{{ msg.time }}</div>
+                </div>
+              </div>
+              <div v-if="thinking" class="chat-row assistant">
+                <div class="avatar">AI</div>
+                <div class="bubble thinking"><span class="dot" /><span class="dot" /><span class="dot" />正在检索知识库…</div>
+              </div>
+            </template>
+          </div>
+          <div class="chat-input-bar">
+            <el-input v-model="question" placeholder="输入你的问题，回车发送，例如：年卡能退吗？" size="large"
+              :disabled="thinking" @keyup.enter="send()" />
+            <el-button type="primary" size="large" :loading="thinking" :disabled="!question.trim()" @click="send()">发送</el-button>
           </div>
         </section>
       </el-tab-pane>
@@ -82,13 +95,22 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Refresh, ChatDotRound, DataAnalysis, MagicStick } from '@element-plus/icons-vue'
+import { Refresh, ChatDotRound, DataAnalysis, MagicStick, Delete, Document } from '@element-plus/icons-vue'
 import { api } from '../api'
+
+interface ChatMessage {
+  id: number
+  role: 'user' | 'assistant'
+  text: string
+  citations?: string[]
+  time: string
+}
 
 const tab = ref('ask')
 const loading = ref(false)
+const thinking = ref(false)
 const question = ref('')
 const metricQuestion = ref('')
 const report = ref('')
@@ -96,20 +118,46 @@ const askResult = ref<any>(null)
 const queryResult = ref<any>(null)
 const reportDetails = ref<any>(null)
 const knowledge = ref<any[]>([])
+const chat = ref<ChatMessage[]>([])
+const chatBody = ref<HTMLElement | null>(null)
+let seq = 0
 
-const examples = ['年卡可以退吗？', '预约取消怎么扣次？', '候补是怎么补位的？', '会员卡能冻结吗？']
+const examples = ['年卡可以退吗？', '预约取消怎么扣次？', '候补是怎么补位的？', '会员卡能冻结吗？', '私教课包多少钱？', '退款多久到账？']
 const metricExamples = ['最近营收多少？', '到课率怎么样？', '新增了多少会员？', '有多少流失预警会员？']
 
-async function loadKnowledge() {
-  knowledge.value = await api.aiKnowledge() as any[]
+function now() {
+  return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+function scrollBottom() {
+  nextTick(() => { if (chatBody.value) chatBody.value.scrollTop = chatBody.value.scrollHeight })
+}
+function clearChat() {
+  chat.value = []
 }
 
-async function ask() {
-  if (!question.value.trim()) return
-  loading.value = true
+async function loadKnowledge() {
   try {
-    askResult.value = await api.aiAsk(question.value)
-  } finally { loading.value = false }
+    knowledge.value = await api.aiKnowledge() as any[]
+  } catch { /* 拦截器已提示 */ }
+}
+
+async function send(preset?: string) {
+  const text = (preset ?? question.value).trim()
+  if (!text || thinking.value) return
+  question.value = ''
+  chat.value.push({ id: ++seq, role: 'user', text, time: now() })
+  thinking.value = true
+  scrollBottom()
+  try {
+    const res: any = await api.aiAsk(text)
+    askResult.value = res
+    chat.value.push({ id: ++seq, role: 'assistant', text: res.answer, citations: res.citations, time: now() })
+  } catch {
+    chat.value.push({ id: ++seq, role: 'assistant', text: '请求失败，请稍后重试。', time: now() })
+  } finally {
+    thinking.value = false
+    scrollBottom()
+  }
 }
 
 async function query() {
@@ -117,7 +165,7 @@ async function query() {
   loading.value = true
   try {
     queryResult.value = await api.aiQuery(metricQuestion.value)
-  } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 async function generateReport() {
@@ -127,7 +175,7 @@ async function generateReport() {
     report.value = result.report
     reportDetails.value = result.details
     ElMessage.success('周报草稿已生成，请人工核对')
-  } finally { loading.value = false }
+  } catch { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 onMounted(loadKnowledge)
@@ -142,11 +190,34 @@ onMounted(loadKnowledge)
 .result-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
 .result-head .el-tag { margin-left: auto; }
 .answer-text { white-space: pre-wrap; line-height: 1.8; font-size: 13px; }
-.citation-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12px; color: var(--app-muted); }
+.citation-row { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 12px; color: var(--app-muted); }
 .source-row { margin-top: 10px; font-size: 11px; color: var(--app-muted); }
 .metric-chip { display: inline-block; margin-top: 14px; padding: 8px 14px; border-radius: 8px; background: #eef0ff; color: #4f46e5; font-size: 13px; }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 16px; }
 .metric-cell { padding: 10px 12px; border-radius: 8px; background: var(--el-fill-color-lighter); font-size: 12px; color: var(--app-muted); }
 .metric-cell b { display: block; margin-top: 4px; font-size: 15px; color: var(--foreground, #303133); }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 0; color: #b8bece; font-size: 13px; }
+
+/* 对话式问答 */
+.chat-panel { overflow: hidden; }
+.chat-body { height: 420px; overflow-y: auto; padding: 20px 22px; background: var(--el-fill-color-lighter); }
+.chat-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 12px; color: #9aa2b4; text-align: center; }
+.chat-welcome h3 { margin: 0; font-size: 16px; color: var(--foreground, #303133); }
+.chat-welcome p { margin: 0; font-size: 12px; max-width: 420px; line-height: 1.7; }
+.welcome-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+.chat-row { display: flex; gap: 10px; margin-bottom: 16px; align-items: flex-start; }
+.chat-row.user { flex-direction: row-reverse; }
+.avatar { flex: 0 0 32px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: #fff; background: #4f46e5; }
+.chat-row.user .avatar { background: #94a3b8; }
+.bubble { max-width: 74%; padding: 12px 15px; border-radius: 12px; background: #fff; border: 1px solid var(--app-line); box-shadow: 0 1px 3px rgba(0,0,0,.03); }
+.chat-row.user .bubble { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.bubble-text { white-space: pre-wrap; line-height: 1.75; font-size: 13px; }
+.bubble-time { margin-top: 8px; font-size: 10px; color: #b8bece; text-align: right; }
+.chat-row.user .bubble-time { color: rgba(255,255,255,.7); }
+.bubble.thinking { display: flex; align-items: center; gap: 6px; color: #9aa2b4; font-size: 12px; }
+.bubble.thinking .dot { width: 5px; height: 5px; border-radius: 50%; background: #9aa2b4; animation: blink 1.2s infinite; }
+.bubble.thinking .dot:nth-child(2) { animation-delay: .2s; }
+.bubble.thinking .dot:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%,60%,100% { opacity: .25; } 30% { opacity: 1; } }
+.chat-input-bar { display: flex; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--app-line); background: #fff; }
 </style>

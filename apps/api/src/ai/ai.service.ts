@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma.service'
 import { AnalyticsService } from '../analytics/analytics.service'
 import { AiProvider, AiContext } from './ai-provider'
 import { cosine } from './embedding'
-import { DEFAULT_KNOWLEDGE } from './knowledge'
+import { DEFAULT_KNOWLEDGE, KEYWORDS_BY_TITLE } from './knowledge'
 
 export const METRICS = [
   { key: 'revenue', label: '累计营收' },
@@ -31,12 +31,19 @@ export class AiService {
 
   /** 重建知识索引；没有配置 LLM Key 时使用本地哈希向量 */
   async rebuildKnowledge() {
-    const vectors = await this.provider.embed(DEFAULT_KNOWLEDGE.map((item) => `${item.title} ${item.content}`))
+    const vectors = await this.provider.embed(
+      DEFAULT_KNOWLEDGE.map((item) => `${item.title} ${item.content} ${item.keywords.join(' ')}`),
+    )
     await this.prisma.knowledgeChunk.deleteMany({})
     for (let i = 0; i < DEFAULT_KNOWLEDGE.length; i++) {
       const item = DEFAULT_KNOWLEDGE[i]
       await this.prisma.knowledgeChunk.create({
-        data: { ...item, embedding: JSON.stringify(vectors[i]) },
+        data: {
+          category: item.category,
+          title: item.title,
+          content: item.content,
+          embedding: JSON.stringify(vectors[i]),
+        },
       })
     }
     return { count: DEFAULT_KNOWLEDGE.length, provider: this.provider.name }
@@ -45,6 +52,10 @@ export class AiService {
   async ask(question: string, staffId?: string) {
     const chunks = await this.prisma.knowledgeChunk.findMany()
     const [queryVector] = await this.provider.embed([question])
+    const q = question.toLowerCase()
+    const keywordScore = (title: string) =>
+      (KEYWORDS_BY_TITLE[title] || []).reduce((sum, kw) => sum + (q.includes(kw.toLowerCase()) ? 1 : 0), 0)
+
     const ranked = chunks
       .map((chunk) => {
         let vector: number[] = []
@@ -53,15 +64,19 @@ export class AiService {
         } catch {
           vector = []
         }
-        return { chunk, score: cosine(queryVector, vector) }
+        // 关键词命中权重高于向量相似度，保证"换说法"也能召回正确政策
+        const score = cosine(queryVector, vector) + keywordScore(chunk.title) * 0.5
+        return { chunk, score }
       })
       .sort((a, b) => b.score - a.score)
-      .slice(0, 3)
+      .slice(0, 4)
 
-    const contexts: AiContext[] = ranked.map(({ chunk }) => ({
+    const contexts: AiContext[] = ranked.map(({ chunk, score }) => ({
       title: chunk.title,
       content: chunk.content,
       category: chunk.category,
+      keywords: KEYWORDS_BY_TITLE[chunk.title] || [],
+      score,
     }))
     const generated = await this.provider.answer(question, contexts)
     await this.prisma.aiAuditLog.create({

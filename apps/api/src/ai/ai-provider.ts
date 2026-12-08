@@ -4,6 +4,8 @@ export interface AiContext {
   title: string
   content: string
   category?: string
+  keywords?: string[]
+  score?: number
 }
 
 export interface AiAnswer {
@@ -27,22 +29,48 @@ export class MockAiProvider implements AiProvider {
     return texts.map((text) => hashEmbedding(text))
   }
 
-  async answer(question: string, contexts: AiContext[]): Promise<AiAnswer> {
-    const overlap = (text: string) => {
-      let score = 0
-      for (const char of question.replace(/[？?，,。\s]/g, '')) {
-        if (text.includes(char)) score++
-      }
-      return score
+  /** 关键词命中数：同义说法也能被识别，比单字符重合稳定 */
+  private keywordHits(question: string, ctx: AiContext): number {
+    const q = question.toLowerCase()
+    let hits = 0
+    for (const kw of ctx.keywords || []) {
+      if (q.includes(kw.toLowerCase())) hits++
     }
-    const best = [...contexts].sort((a, b) => overlap(b.content) - overlap(a.content))[0]
-    if (!best) {
+    // 标题分词命中也算分
+    if (q.includes(ctx.title.replace(/规则|处理|与补办|与升级/g, ''))) hits += 0.5
+    return hits
+  }
+
+  async answer(question: string, contexts: AiContext[]): Promise<AiAnswer> {
+    if (!contexts.length) {
       return { answer: '知识库中暂无相关资料，请联系前台确认。', citations: [] }
     }
-    const summary = best.content.length > 140 ? `${best.content.slice(0, 140)}…` : best.content
+    // 综合关键词命中与向量相似度重新排序，取最相关的资料作答
+    const ranked = [...contexts].sort((a, b) => {
+      const sa = this.keywordHits(question, a) * 2 + (a.score || 0)
+      const sb = this.keywordHits(question, b) * 2 + (b.score || 0)
+      return sb - sa
+    })
+    const best = ranked[0]
+    const hits = this.keywordHits(question, best)
+    // 相关度过低时不硬套答案，避免"答非所问"
+    if (hits === 0 && (best.score || 0) < 0.35) {
+      const suggestions = ranked.slice(0, 3).map((c) => `《${c.title}》`).join('、')
+      return {
+        answer: `知识库里没有直接对应的规定。你可以换个说法，或参考这些内容：${suggestions}。仍不确定请联系前台确认。`,
+        citations: ranked.slice(0, 3).map((c) => c.title),
+      }
+    }
+    // 答案 = 核心结论（全文，不再截断 140 字）+ 相关规则补充
+    const lines = [best.content]
+    const supporting = ranked.slice(1).filter((c) => this.keywordHits(question, c) > 0).slice(0, 2)
+    if (supporting.length) {
+      lines.push('', '相关规则：' + supporting.map((c) => `《${c.title}》${c.content}`).join(' '))
+    }
+    lines.push('', '以上来自门店知识库，具体执行以店长书面确认为准。')
     return {
-      answer: `根据《${best.title}》：${summary}\n\n以上来自门店知识库，具体执行以店长确认为准。`,
-      citations: [best.title],
+      answer: `根据《${best.title}》：\n${lines.join('\n')}`,
+      citations: [best.title, ...supporting.map((c) => c.title)],
     }
   }
 
