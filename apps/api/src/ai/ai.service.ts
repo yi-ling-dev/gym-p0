@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { PrismaService } from '../prisma.service'
 import { AnalyticsService } from '../analytics/analytics.service'
-import { AiProvider, AiContext } from './ai-provider'
+import { AiProvider, AiContext, MockAiProvider } from './ai-provider'
 import { cosine } from './embedding'
 import { DEFAULT_KNOWLEDGE, KEYWORDS_BY_TITLE } from './knowledge'
 
@@ -18,6 +18,8 @@ export const METRICS = [
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name)
+  /** 大模型不可用时的兜底实现，保证问答链路不会整体中断 */
+  private readonly fallback = new MockAiProvider()
 
   constructor(
     private prisma: PrismaService,
@@ -78,7 +80,16 @@ export class AiService {
       keywords: KEYWORDS_BY_TITLE[chunk.title] || [],
       score,
     }))
-    const generated = await this.provider.answer(question, contexts)
+    let generated: { answer: string; citations: string[] }
+    let degraded = false
+    try {
+      generated = await this.provider.answer(question, contexts)
+    } catch (error) {
+      // 大模型不可用（Key 失效、限流、超时）时降级为本地模板回答，保证问答仍可用
+      degraded = true
+      this.logger.warn(`大模型调用失败，降级为本地回答：${(error as Error).message}`)
+      generated = await this.fallback.answer(question, contexts)
+    }
     await this.prisma.aiAuditLog.create({
       data: {
         staffId,
@@ -93,7 +104,8 @@ export class AiService {
       answer: generated.answer,
       citations: generated.citations,
       sources: contexts.map((item) => ({ title: item.title, category: item.category })),
-      provider: this.provider.name,
+      provider: degraded ? 'mock' : this.provider.name,
+      degraded,
     }
   }
 
@@ -103,15 +115,31 @@ export class AiService {
       ...overview.totals,
       churnRisk: overview.churn.length,
     }
-    const report = await this.provider.weeklyReport(details)
+    let report: string
+    let degraded = false
+    try {
+      report = await this.provider.weeklyReport(details)
+    } catch (error) {
+      degraded = true
+      this.logger.warn(`大模型调用失败，周报降级为本地模板：${(error as Error).message}`)
+      report = await this.fallback.weeklyReport(details)
+    }
     await this.prisma.aiAuditLog.create({
       data: { staffId, type: 'WEEKLY_REPORT', prompt: JSON.stringify(details), answer: report },
     })
-    return { report, provider: this.provider.name, details }
+    return { report, provider: degraded ? 'mock' : this.provider.name, details, degraded }
   }
 
   async query(question: string, staffId?: string) {
-    const key = await this.provider.classifyMetric(question, METRICS)
+    let key: string | null
+    let degraded = false
+    try {
+      key = await this.provider.classifyMetric(question, METRICS)
+    } catch (error) {
+      degraded = true
+      this.logger.warn(`大模型调用失败，问数降级为本地规则：${(error as Error).message}`)
+      key = await this.fallback.classifyMetric(question, METRICS)
+    }
     const metric = key ? await this.analytics.metricValue(key, 30) : null
     const answer = metric
       ? `近 30 天${metric.label}为 ${metric.value}${metric.unit}。数据来自经营指标聚合表。`
@@ -119,6 +147,12 @@ export class AiService {
     await this.prisma.aiAuditLog.create({
       data: { staffId, type: 'QUERY', prompt: question, answer },
     })
-    return { answer, metric, provider: this.provider.name, supported: Boolean(metric) }
+    return {
+      answer,
+      metric,
+      provider: degraded ? 'mock' : this.provider.name,
+      supported: Boolean(metric),
+      degraded,
+    }
   }
 }

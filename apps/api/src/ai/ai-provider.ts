@@ -115,23 +115,43 @@ export class HttpAiProvider implements AiProvider {
   ) {}
 
   private async post(path: string, body: unknown) {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    })
-    if (!response.ok) {
-      throw new Error(`LLM 请求失败: ${response.status} ${await response.text()}`)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 45000)
+    try {
+      const response = await fetch(`${this.baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        throw new Error(`LLM 请求失败: ${response.status} ${await response.text()}`)
+      }
+      return response.json() as Promise<any>
+    } finally {
+      clearTimeout(timer)
     }
-    return response.json() as Promise<any>
   }
 
+  /**
+   * 部分厂商（如 DeepSeek）不提供 embedding 接口。
+   * 未配置 LLM_EMBED_MODEL 时降级为本地哈希向量，检索质量略降但功能完整，
+   * 避免因缺少向量接口导致整个问答不可用。
+   */
   async embed(texts: string[]) {
-    const data = await this.post('/embeddings', { model: this.embedModel, input: texts })
-    return (data.data as any[]).map((item) => item.embedding as number[])
+    if (!this.embedModel) {
+      return texts.map((text) => hashEmbedding(text))
+    }
+    try {
+      const data = await this.post('/embeddings', { model: this.embedModel, input: texts })
+      return (data.data as any[]).map((item) => item.embedding as number[])
+    } catch {
+      // 向量接口不可用时同样降级，不影响答案生成
+      return texts.map((text) => hashEmbedding(text))
+    }
   }
 
   private async chat(messages: { role: string; content: string }[]) {
@@ -144,19 +164,24 @@ export class HttpAiProvider implements AiProvider {
   }
 
   async answer(question: string, contexts: AiContext[]): Promise<AiAnswer> {
+    if (!contexts.length) {
+      return { answer: '知识库中暂无相关资料，请联系前台确认。', citations: [] }
+    }
     const material = contexts
       .map((item, index) => `[${index + 1}] ${item.title}\n${item.content}`)
       .join('\n\n')
     const text = await this.chat([
       {
         role: 'system',
-        content: '你是健身房前台助手。只能依据提供的门店资料回答问题，资料不足时明确说不知道。回答结尾列出引用的资料编号，不要编造政策。',
+        content: '你是健身房前台助手。只能依据提供的门店资料回答问题，资料不足时明确说不知道，不要编造政策。回答要简洁实用，并在结尾用「依据：[编号]」的形式列出引用到的资料编号。',
       },
       { role: 'user', content: `资料：\n${material}\n\n问题：${question}` },
     ])
-    const citations = contexts
-      .filter((item) => text.includes(item.title))
-      .map((item) => item.title)
+    // 引用来源：优先解析模型标注的编号，回退到正文提及的标题，避免有答案却无出处
+    const numbered = Array.from(text.matchAll(/\[(\d+)\]/g)).map((m) => Number(m[1]) - 1)
+    const byNumber = numbered.filter((i) => i >= 0 && i < contexts.length).map((i) => contexts[i].title)
+    const byTitle = contexts.filter((item) => text.includes(item.title)).map((item) => item.title)
+    const citations = [...new Set(byNumber.length ? byNumber : byTitle)]
     return { answer: text, citations }
   }
 
