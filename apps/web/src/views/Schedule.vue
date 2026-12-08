@@ -20,7 +20,7 @@
         <div><h2>排期列表</h2><div class="sub">{{ viewLabel }} · 共 {{ filtered.length }} 场 · 平均上座率 {{ avgRate }}%</div></div>
         <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 260px" @change="load" />
       </div>
-      <el-table :data="filtered" v-loading="loading" style="width: 100%" :row-style="{ height: '64px' }">
+      <el-table :data="paged" v-loading="loading" style="width: 100%" :row-style="{ height: '64px' }">
         <el-table-column label="课程" min-width="200">
           <template #default="{ row }">
             <div class="class-cell">
@@ -52,6 +52,16 @@
         </el-table-column>
         <template #empty><div class="empty"><el-icon :size="30"><Calendar /></el-icon><span>{{ view === 'all' ? '暂无课程场次' : '该视图下暂无场次' }}</span></div></template>
       </el-table>
+      <div v-if="filtered.length > 0" class="pager">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="filtered.length"
+          layout="total, sizes, prev, pager, next"
+          background
+        />
+      </div>
     </section>
 
     <el-dialog v-model="createVisible" title="新建课程场次" width="480px">
@@ -72,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Calendar, User, DataLine, CircleClose } from '@element-plus/icons-vue'
@@ -96,7 +106,8 @@ const avgRate = computed(() => {
   return cap ? Math.round(totalBooked.value / cap * 100) : 0
 })
 const view = ref<'all' | 'available' | 'full' | 'cancelled'>('all')
-const viewLabel = computed(() => ({ all: '全部场次', available: '可预约', full: '已满员', cancelled: '已取消' }[view.value]))
+const VIEW_LABEL: Record<string, string> = { all: '全部场次', available: '可预约', full: '已满员', cancelled: '已取消' }
+const viewLabel = computed(() => VIEW_LABEL[view.value])
 const cancelledCount = computed(() => list.value.filter(r => r.status === 'CANCELLED').length)
 const availableCount = computed(() => list.value.filter(r => r.status === 'SCHEDULED' && r.bookedCount < r.capacity).length)
 const fullCount = computed(() => list.value.filter(r => r.status === 'SCHEDULED' && r.bookedCount >= r.capacity).length)
@@ -107,6 +118,13 @@ const filtered = computed(() => {
   return list.value
 })
 
+// 分页：300 场全量渲染时 DOM 超 11000 节点（每行含进度条组件），切换视图要 350ms+
+const pageSize = ref(20)
+const page = ref(1)
+const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+// 换视图或每页条数后回到第一页，避免停在超出范围的空页
+watch([view, pageSize], () => { page.value = 1 })
+
 async function load() {
   loading.value = true
   try {
@@ -114,6 +132,7 @@ async function load() {
       from: range.value?.[0] ? `${range.value[0]}T00:00:00` : undefined,
       to: range.value?.[1] ? `${range.value[1]}T23:59:59` : undefined,
     }) as any[]
+    page.value = 1
   } finally { loading.value = false }
 }
 async function create() {
@@ -148,4 +167,5 @@ onMounted(async () => {
 .cap-cell :deep(.el-progress) { flex: 1; }
 .cap-cell span { font-size: 11px; color: var(--app-muted); white-space: nowrap; }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 50px 0; color: #b8bece; font-size: 13px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

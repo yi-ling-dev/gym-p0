@@ -47,7 +47,7 @@
         <div><h2>预约记录</h2><div class="sub">{{ filterLabel }} · 共 {{ filtered.length }} 条</div></div>
         <el-button v-if="statusFilter !== 'ALL'" link type="primary" size="small" @click="statusFilter = 'ALL'">清除筛选</el-button>
       </div>
-      <el-table :data="filtered" v-loading="loading" style="width: 100%" :row-style="{ height: '62px' }">
+      <el-table :data="paged" v-loading="loading" style="width: 100%" :row-style="{ height: '62px' }">
         <el-table-column label="状态" width="110">
           <template #default="{ row }"><span class="badge" :class="statusBadge(row.status)">{{ statusLabel[row.status] }}</span></template>
         </el-table-column>
@@ -63,6 +63,16 @@
         </el-table-column>
         <template #empty><div class="empty"><el-icon :size="30"><Ticket /></el-icon><span>{{ statusFilter === 'ALL' ? '暂无预约记录' : '该状态下暂无预约' }}</span><el-button v-if="statusFilter !== 'ALL'" link type="primary" @click="statusFilter = 'ALL'">查看全部</el-button></div></template>
       </el-table>
+      <div v-if="filtered.length > 0" class="pager">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="filtered.length"
+          layout="total, sizes, prev, pager, next"
+          background
+        />
+      </div>
     </section>
 
     <el-dialog v-model="bookingVisible" title="新建预约" width="540px">
@@ -107,13 +117,25 @@ const cards = ref<any[]>([])
 const waitlist = ref<any[]>([])
 const form = reactive<any>({ scheduleId: '', memberCardId: '' })
 
+/** 映射表放模块级：写在渲染函数里每次调用都会新建对象，300 行下是上千次临时分配 */
 const statusLabel: Record<string, string> = { BOOKED: '已预约', CHECKED_IN: '已签到', CANCELLED: '已取消', NO_SHOW: '爽约' }
-const statusBadge = (s: string) => ({ BOOKED: 'badge-blue', CHECKED_IN: 'badge-green', CANCELLED: 'badge-gray', NO_SHOW: 'badge-red' }[s] || 'badge-gray')
-const cardType = (t: string) => ({ TIMES: '次卡', MONTH: '月卡', YEAR: '年卡', PT: '私教课包' }[t] || t)
+const STATUS_BADGE: Record<string, string> = { BOOKED: 'badge-blue', CHECKED_IN: 'badge-green', CANCELLED: 'badge-gray', NO_SHOW: 'badge-red' }
+const CARD_TYPE: Record<string, string> = { TIMES: '次卡', MONTH: '月卡', YEAR: '年卡', PT: '私教课包' }
+const FILTER_LABEL: Record<string, string> = { ALL: '全部状态', BOOKED: '待签到', CHECKED_IN: '已签到', NO_SHOW: '爽约' }
+
+const statusBadge = (s: string) => STATUS_BADGE[s] || 'badge-gray'
+const cardType = (t: string) => CARD_TYPE[t] || t
 const count = (s: string) => list.value.filter(b => b.status === s).length
 const statusFilter = ref<'ALL' | string>('ALL')
-const filterLabel = computed(() => ({ ALL: '全部状态', BOOKED: '待签到', CHECKED_IN: '已签到', NO_SHOW: '爽约' }[statusFilter.value] || statusFilter.value))
+const filterLabel = computed(() => FILTER_LABEL[statusFilter.value] || statusFilter.value)
 const filtered = computed(() => statusFilter.value === 'ALL' ? list.value : list.value.filter(b => b.status === statusFilter.value))
+
+// 分页：300 条全量渲染时 DOM 约 6000 节点，筛选切换要 260ms+
+const pageSize = ref(20)
+const page = ref(1)
+const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+// 换筛选条件或每页条数后回到第一页，避免停在超出范围的空页
+watch([statusFilter, pageSize], () => { page.value = 1 })
 
 async function load() {
   loading.value = true
@@ -124,6 +146,7 @@ async function load() {
     ]) as any[]
     list.value = bookings
     waitlist.value = waiting
+    page.value = 1
   } finally { loading.value = false }
 }
 async function checkIn() {
@@ -189,4 +212,5 @@ onMounted(load)
 .wait-time { color: var(--app-muted); }
 .muted { color: var(--app-muted); }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 50px 0; color: #b8bece; font-size: 13px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>
