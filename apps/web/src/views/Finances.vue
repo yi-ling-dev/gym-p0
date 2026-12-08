@@ -23,7 +23,7 @@
         <el-table-column label="时间" width="150"><template #default="{ row }"><span class="muted">{{ row.createdAt.replace('T', ' ').slice(0, 16) }}</span></template></el-table-column>
         <el-table-column label="会员" min-width="160"><template #default="{ row }"><div class="c-title">{{ row.member?.name || '-' }}</div><div class="c-sub">{{ row.member?.phone || '' }}</div></template></el-table-column>
         <el-table-column label="卡产品" min-width="140"><template #default="{ row }">{{ row.product?.name || '-' }}</template></el-table-column>
-        <el-table-column label="金额" width="110"><template #default="{ row }"><span class="amount">¥{{ row.amount.toLocaleString() }}</span></template></el-table-column>
+        <el-table-column label="金额" width="110"><template #default="{ row }"><span class="amount">¥{{ Number(row.amount).toLocaleString() }}</span></template></el-table-column>
         <el-table-column label="操作员" width="100"><template #default="{ row }"><span class="muted">{{ row.operator?.name || '-' }}</span></template></el-table-column>
         <template #empty><div class="empty"><el-icon :size="30"><Money /></el-icon><span>暂无销售记录</span></div></template>
       </el-table>

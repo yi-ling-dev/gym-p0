@@ -123,32 +123,71 @@ export class CoachController {
     })
   }
 
-  // 店长审批请假
+  // 店长审批请假（批准时联动场次：取消课程、退还学员扣次、逐个通知）
   @Patch('leaves/:id/review')
   @Roles('MANAGER')
-  @ApiOperation({ summary: '审批请假（店长）' })
+  @ApiOperation({ summary: '审批请假（店长），批准时自动取消该场次并退还学员' })
   async reviewLeave(@Param('id') id: string, @Body() body: ReviewLeaveDto, @CurrentUser() user: any) {
-    const leave = await this.prisma.coachLeave.update({
-      where: { id },
-      data: { status: body.approve ? 'APPROVED' : 'REJECTED' },
-      include: { schedule: { select: { title: true, startAt: true } } },
-    })
-    await this.prisma.$transaction([
+    return this.prisma.$transaction(async (tx) => {
+      const leave = await tx.coachLeave.findUniqueOrThrow({
+        where: { id },
+        include: { schedule: true },
+      })
+      if (leave.status !== 'PENDING') throw new BadRequestException('该请假申请已处理')
+
+      const updated = await tx.coachLeave.update({
+        where: { id },
+        data: { status: body.approve ? 'APPROVED' : 'REJECTED' },
+      })
+
       // 店长已处理：把对应的「教练请假申请」通知标为已读（含全部店长）
-      this.prisma.notification.updateMany({
+      await tx.notification.updateMany({
         where: { type: 'COACH_LEAVE', bizId: id, read: false },
         data: { read: true },
-      }),
+      })
       // 审批结果通知教练本人
-      this.prisma.notification.create({
+      await tx.notification.create({
         data: {
           targetType: 'STAFF', targetId: leave.coachId, type: 'LEAVE_REVIEW', bizId: leave.id,
           title: body.approve ? '请假已批准' : '请假未批准',
           content: `你申请的「${leave.schedule.title}」请假已${body.approve ? '批准' : '未批准'}。`,
         },
-      }),
-    ])
-    return leave
+      })
+
+      // 批准请假 → 业务联动：场次取消，已预约学员全部退次并通知（体现业务闭环而非只改状态）
+      let affectedBookings = 0
+      if (body.approve && leave.schedule.status === 'SCHEDULED') {
+        const bookings = await tx.booking.findMany({
+          where: { scheduleId: leave.scheduleId, status: { in: ['BOOKED', 'CHECKED_IN'] } },
+        })
+        await tx.schedule.update({
+          where: { id: leave.scheduleId },
+          data: { status: 'CANCELLED', bookedCount: 0 },
+        })
+        for (const b of bookings) {
+          if (b.status === 'BOOKED') {
+            await tx.booking.update({ where: { id: b.id }, data: { status: 'CANCELLED' } })
+            const card = await tx.memberCard.findUniqueOrThrow({ where: { id: b.memberCardId } })
+            if (card.type === 'TIMES') {
+              await tx.memberCard.update({ where: { id: card.id }, data: { remainingTimes: { increment: 1 } } })
+            } else if (card.type === 'PT') {
+              await tx.memberCard.update({ where: { id: card.id }, data: { remainingSessions: { increment: 1 } } })
+            }
+            await tx.consumption.create({ data: { cardId: card.id, bookingId: b.id, type: 'REFUND', amount: 0 } })
+          }
+          await tx.notification.create({
+            data: {
+              targetType: 'MEMBER', targetId: b.memberId, type: 'CLASS_CANCELLED', bizId: leave.id,
+              title: '课程取消通知',
+              content: `您预约的「${leave.schedule.title}」（${leave.schedule.startAt.toLocaleString('zh-CN')}）因教练请假已取消，${b.status === 'BOOKED' ? '预约扣次已退还' : '如需协助请联系前台'}。`,
+            },
+          })
+          affectedBookings++
+        }
+      }
+
+      return { ...updated, affectedBookings }
+    })
   }
 
   // 店长取消请假（教练撤回）
@@ -157,6 +196,7 @@ export class CoachController {
   async withdrawLeave(@Param('id') id: string, @CurrentUser() user: any) {
     const leave = await this.prisma.coachLeave.findUniqueOrThrow({ where: { id } })
     if (leave.coachId !== user.sub) throw new ForbiddenException('只能撤回自己的请假')
+    if (leave.status !== 'PENDING') throw new BadRequestException('已处理的请假不可撤回')
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.coachLeave.update({ where: { id }, data: { status: 'WITHDRAWN' } })
       // 教练已撤回：对应申请通知不再需要处理，标记已读

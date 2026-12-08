@@ -5,16 +5,11 @@ import { api } from '../api'
 export const useNotificationsStore = defineStore('notifications', () => {
   const list = ref<any[]>([])
   const unread = computed(() => list.value.filter((n: any) => !n.read).length)
-  const me = JSON.parse(localStorage.getItem('gym_user') || '{}')
 
-  // 会员事件通知全店可见；员工专属通知（请假申请/审批结果）只发给本人
-  function visible(n: any) {
-    return n.targetType !== 'STAFF' || n.targetId === me?.id
-  }
-
+  // 可见范围由后端基于 JWT 身份强制过滤，前端零信任：
+  // 不再从 localStorage 读取身份做二次筛选（那样手改 localStorage 即可越权）
   async function load() {
-    const all = (await api.notifications()) as any[]
-    list.value = all.filter(visible)
+    list.value = (await api.notifications()) as any[]
   }
 
   async function read(id: string) {

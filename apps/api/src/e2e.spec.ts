@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common'
 import { PrismaService } from './prisma.service'
+import { TasksService } from './tasks/tasks.service'
 import { createTestApp, resetDb, seedTestData, login, request } from './test-helper'
 
 describe('健身房管理系统 E2E 测试', () => {
@@ -156,7 +157,140 @@ describe('健身房管理系统 E2E 测试', () => {
     })
   })
 
-  // ============ 4. DTO 参数校验 ============
+  // ============ 4. 通知数据隔离（后端强制，前端零信任） ============
+  describe('通知数据隔离', () => {
+    it('员工专属通知仅本人可见，传 targetId 也无法越权', async () => {
+      // 给店长单独造一条员工专属通知
+      const privateNote = await prisma.notification.create({
+        data: {
+          targetType: 'STAFF', targetId: data.admin.id, type: 'COACH_LEAVE',
+          title: '店长专属', content: '这条只有店长能看',
+        },
+      })
+      // 教练直接查询，且恶意传 targetId=店长ID
+      const res = await request(app)
+        .get(`/notifications?targetId=${data.admin.id}`)
+        .set(auth(coachToken))
+      const list = res.body as any[]
+      check('查询返回 200', res.status === 200)
+      check('教练看不到店长专属通知', !list.some(n => n.id === privateNote.id))
+      // 教练尝试直接标记店长通知已读 → 403
+      const patch = await request(app)
+        .patch(`/notifications/${privateNote.id}/read`)
+        .set(auth(coachToken))
+      check('越权标记他人通知被拒绝(403)', patch.status === 403)
+      // 店长本人可见
+      const mgrRes = await request(app).get('/notifications').set(auth(adminToken))
+      check('店长本人能看到该通知', (mgrRes.body as any[]).some(n => n.id === privateNote.id))
+    })
+  })
+
+  // ============ 5. 定时任务幂等性 ============
+  describe('定时任务幂等', () => {
+    it('同一张卡重复扫描到期提醒只产生一条通知', async () => {
+      const tasks = app.get(TasksService)
+      const member = await prisma.member.create({ data: { name: '到期用户', phone: '13700000001' } })
+      const card = await prisma.memberCard.create({
+        data: {
+          memberId: member.id, productId: data.product.id, type: 'TIMES', status: 'ACTIVE',
+          remainingTimes: 3, validTo: new Date(Date.now() + 3 * 86400000),
+        },
+      })
+      await tasks.expireCards()
+      await tasks.expireCards() // 同一小时内再扫一次
+      const notes = await prisma.notification.count({
+        where: { type: 'CARD_EXPIRING', targetId: member.id },
+      })
+      check('重复扫描仅 1 条到期通知（幂等）', notes === 1)
+      check('通知带幂等 bizId', !!(await prisma.notification.findFirst({ where: { type: 'CARD_EXPIRING', targetId: member.id } }))?.bizId)
+    })
+
+    it('爽约扫描重复执行不重复扣减 bookedCount', async () => {
+      const tasks = app.get(TasksService)
+      const schedule = await prisma.schedule.create({
+        data: {
+          templateId: data.tpl.id, coachId: data.coach.id, coachName: data.coach.name,
+          title: '爽约测试课', type: 'GROUP',
+          startAt: new Date(Date.now() - 3 * 3600000), endAt: new Date(Date.now() - 2 * 3600000),
+          capacity: 10, bookedCount: 1,
+        },
+      })
+      const cardId = data.cards[0]
+      const booking = await prisma.booking.create({
+        data: {
+          scheduleId: schedule.id, memberId: (await prisma.memberCard.findUniqueOrThrow({ where: { id: cardId } })).memberId,
+          memberCardId: cardId, status: 'BOOKED', code: 'NOSHOW1',
+        },
+      })
+      await tasks.markNoShows()
+      await tasks.markNoShows() // 第二次扫描应跳过
+      const updated = await prisma.schedule.findUniqueOrThrow({ where: { id: schedule.id } })
+      const b = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })
+      check('bookedCount 只减 1 次', updated.bookedCount === 0)
+      check('预约状态为 NO_SHOW', b.status === 'NO_SHOW')
+      const n = await prisma.notification.count({ where: { type: 'NO_SHOW', targetId: b.memberId } })
+      check('爽约通知仅 1 条', n === 1)
+    })
+  })
+
+  // ============ 6. 请假批准联动场次 ============
+  describe('请假联动场次', () => {
+    it('批准请假后场次取消、学员退次并收到通知', async () => {
+      const schedule = await prisma.schedule.create({
+        data: {
+          templateId: data.tpl.id, coachId: data.coach.id, coachName: data.coach.name,
+          title: '联动测试课', type: 'GROUP',
+          startAt: new Date(Date.now() + 5 * 86400000), endAt: new Date(Date.now() + 5 * 86400000 + 3600000),
+          capacity: 10, bookedCount: 1,
+        },
+      })
+      const cardId = data.cards[1]
+      const cardBefore = await prisma.memberCard.findUniqueOrThrow({ where: { id: cardId } })
+      const booking = await prisma.booking.create({
+        data: {
+          scheduleId: schedule.id, memberId: cardBefore.memberId, memberCardId: cardId,
+          status: 'BOOKED', code: 'LEAVE001',
+        },
+      })
+      const leaveRes = await request(app).post('/coach/leaves').set(auth(coachToken))
+        .send({ scheduleId: schedule.id, reason: '联动测试请假' })
+      check('提交请假成功', leaveRes.status === 201)
+
+      const review = await request(app).patch(`/coach/leaves/${leaveRes.body.id}/review`)
+        .set(auth(adminToken)).send({ approve: true })
+      check('审批成功', review.status === 200)
+      check('返回受影响预约数=1', review.body.affectedBookings === 1)
+
+      const s = await prisma.schedule.findUniqueOrThrow({ where: { id: schedule.id } })
+      const b = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })
+      const cardAfter = await prisma.memberCard.findUniqueOrThrow({ where: { id: cardId } })
+      check('场次状态变为 CANCELLED', s.status === 'CANCELLED')
+      check('bookedCount 归零', s.bookedCount === 0)
+      check('学员预约被取消', b.status === 'CANCELLED')
+      check('学员扣次已退还', cardAfter.remainingTimes === (cardBefore.remainingTimes ?? 0) + 1)
+      const notice = await prisma.notification.findFirst({
+        where: { type: 'CLASS_CANCELLED', targetId: cardBefore.memberId },
+      })
+      check('学员收到课程取消通知', !!notice)
+    })
+  })
+
+  // ============ 7. 金额 Decimal 精度 ============
+  describe('金额精度', () => {
+    it('金额以 Decimal 精确存储，不受浮点误差影响', async () => {
+      const product = await prisma.cardProduct.create({
+        data: { name: '精度测试卡', type: 'TIMES', price: 0.1, totalTimes: 5 },
+      })
+      // 0.1 + 0.2 在 Float 下会得到 0.30000000000000004
+      const sum = (await prisma.cardProduct.findMany({ where: { id: { in: [product.id, data.product.id] } } }))
+        .reduce((acc, p) => acc + Number(p.price), 0)
+      const stored = await prisma.cardProduct.findUniqueOrThrow({ where: { id: product.id } })
+      check('Decimal 存 0.1 精确无误', Number(stored.price) === 0.1)
+      check('金额累加无浮点误差', Math.abs(sum - 1000.1) < 1e-9)
+    })
+  })
+
+  // ============ 8. DTO 参数校验 ============
   describe('参数校验', () => {
     it('非法登录参数被拒绝(400)', async () => {
       const res = await request(app).post('/auth/login').send({ username: '', password: '' })

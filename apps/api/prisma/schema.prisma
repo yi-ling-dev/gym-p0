@@ -41,7 +41,7 @@ model CardProduct {
   id             String       @id @default(cuid())
   name           String
   type           String
-  price          Float
+  price          Decimal
   totalTimes     Int?
   totalSessions  Int?
   validityDays   Int?
@@ -157,7 +157,7 @@ model SaleOrder {
   memberId    String
   cardId      String
   productId   String
-  amount      Float
+  amount      Decimal
   operatorId  String
   createdAt   DateTime @default(now())
   member      Member      @relation(fields: [memberId], references: [id])
@@ -171,7 +171,7 @@ model Consumption {
   cardId    String
   bookingId String?
   type      String
-  amount    Float    @default(0)
+  amount    Decimal  @default(0)
   createdAt DateTime @default(now())
   card      MemberCard @relation(fields: [cardId], references: [id])
   booking   Booking?   @relation(fields: [bookingId], references: [id])
