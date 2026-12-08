@@ -5,10 +5,9 @@
       <div class="page-actions"><el-button :icon="Refresh" :loading="refreshing" @click="refresh">刷新</el-button></div>
     </div>
 
-    <div class="stat-grid three">
-      <div class="stat-card clickable" :class="{ active: ledger === 'sales' }" style="--tone:#10b981" @click="ledger = 'sales'"><div class="icon icon-green"><el-icon :size="19"><Money /></el-icon></div><div class="label">销售总额</div><div class="value">¥{{ totalSales.toLocaleString() }}</div><div class="foot">点击查看销售流水</div></div>
-      <div class="stat-card" style="--tone:#3b82f6"><div class="icon icon-blue"><el-icon :size="19"><TrendCharts /></el-icon></div><div class="label">销售笔数</div><div class="value">{{ sales.length }}</div><div class="foot">客单价 ¥{{ avgAmount.toLocaleString() }}</div></div>
-      <div class="stat-card clickable" :class="{ active: ledger === 'consumptions' }" style="--tone:#8b5cf6" @click="ledger = 'consumptions'"><div class="icon icon-purple"><el-icon :size="19"><List /></el-icon></div><div class="label">消耗记录</div><div class="value">{{ consumptions.length }}</div><div class="foot">点击查看扣次流水</div></div>
+    <div class="stat-grid two">
+      <div class="stat-card clickable" :class="{ active: ledger === 'sales' }" style="--tone:#10b981" @click="ledger = 'sales'"><div class="icon icon-green"><el-icon :size="19"><Money /></el-icon></div><div class="label">销售总额</div><div class="value">¥{{ totalSales.toLocaleString() }}</div><div class="foot">{{ sales.length }} 笔成交 · 客单价 ¥{{ avgAmount.toLocaleString() }}</div></div>
+      <div class="stat-card clickable" :class="{ active: ledger === 'consumptions' }" style="--tone:#8b5cf6" @click="ledger = 'consumptions'"><div class="icon icon-purple"><el-icon :size="19"><List /></el-icon></div><div class="label">消耗记录</div><div class="value">{{ consumptions.length }}</div><div class="foot">预约扣次、退还与爽约 · 点击查看</div></div>
     </div>
 
     <section class="panel" style="margin-top: 18px">
@@ -40,7 +39,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Refresh, Money, TrendCharts, List } from '@element-plus/icons-vue'
+import { Refresh, Money, List } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useRefresh } from '../composables/useRefresh'
 
@@ -65,8 +64,8 @@ onMounted(load)
 </script>
 
 <style scoped>
-.stat-grid.three { grid-template-columns: repeat(3, 1fr); }
-@media (max-width: 1100px) { .stat-grid.three { grid-template-columns: 1fr; } }
+.stat-grid.two { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 1100px) { .stat-grid.two { grid-template-columns: 1fr; } }
 .c-title { font-size: 13px; font-weight: 500; }
 .c-sub { font-size: 11px; color: var(--app-muted); margin-top: 3px; }
 .muted { color: var(--app-muted); font-size: 12px; }
