@@ -22,7 +22,10 @@ export function hashEmbedding(text: string, dim = 64): number[] {
 }
 
 export function cosine(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length)
+  // 维度不一致说明索引是用另一个 embedding 模型建的（例如切换厂商后未重建知识库）。
+  // 截断计算会得到看似正常、实则无意义的相似度，因此直接判 0，由上层触发重建。
+  if (a.length !== b.length) return 0
+  const len = a.length
   let dot = 0
   let na = 0
   let nb = 0

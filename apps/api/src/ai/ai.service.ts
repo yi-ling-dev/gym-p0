@@ -33,27 +33,52 @@ export class AiService {
 
   /** 重建知识索引；没有配置 LLM Key 时使用本地哈希向量 */
   async rebuildKnowledge() {
+    // 先算向量，全部成功后再动数据库：避免接口失败时把知识库删空
     const vectors = await this.provider.embed(
       DEFAULT_KNOWLEDGE.map((item) => `${item.title} ${item.content} ${item.keywords.join(' ')}`),
     )
-    await this.prisma.knowledgeChunk.deleteMany({})
-    for (let i = 0; i < DEFAULT_KNOWLEDGE.length; i++) {
-      const item = DEFAULT_KNOWLEDGE[i]
-      await this.prisma.knowledgeChunk.create({
-        data: {
-          category: item.category,
-          title: item.title,
-          content: item.content,
-          embedding: JSON.stringify(vectors[i]),
-        },
-      })
+    if (vectors.length !== DEFAULT_KNOWLEDGE.length) {
+      throw new Error(`向量数量 ${vectors.length} 与知识条目 ${DEFAULT_KNOWLEDGE.length} 不一致，已中止重建`)
     }
-    return { count: DEFAULT_KNOWLEDGE.length, provider: this.provider.name }
+    const rows = DEFAULT_KNOWLEDGE.map((item, i) => ({
+      category: item.category,
+      title: item.title,
+      content: item.content,
+      embedding: JSON.stringify(vectors[i]),
+    }))
+    await this.prisma.$transaction([
+      this.prisma.knowledgeChunk.deleteMany({}),
+      ...rows.map((row) => this.prisma.knowledgeChunk.create({ data: row })),
+    ])
+    return { count: rows.length, provider: this.provider.name }
+  }
+
+  /**
+   * 切换 embedding 模型后旧索引维度对不上（例如本地 64 维 → 厂商 1024 维），
+   * 此时检索结果全是噪音。检测到维度不一致就自动重建一次索引。
+   */
+  private async ensureIndexMatches<T extends { embedding: string }>(chunks: T[], queryVector: number[]) {
+    const first = chunks[0]
+    if (!first || !queryVector.length) return chunks
+    let stored: number[] = []
+    try {
+      stored = JSON.parse(first.embedding) as number[]
+    } catch {
+      stored = []
+    }
+    if (stored.length === queryVector.length) return chunks
+
+    this.logger.warn(
+      `知识库索引维度 ${stored.length} 与当前 embedding 模型 ${queryVector.length} 不一致，自动重建索引`,
+    )
+    await this.rebuildKnowledge()
+    return this.prisma.knowledgeChunk.findMany()
   }
 
   async ask(question: string, staffId?: string) {
-    const chunks = await this.prisma.knowledgeChunk.findMany()
+    let chunks = await this.prisma.knowledgeChunk.findMany()
     const [queryVector] = await this.provider.embed([question])
+    chunks = await this.ensureIndexMatches(chunks, queryVector)
     const q = question.toLowerCase()
     const keywordScore = (title: string) =>
       (KEYWORDS_BY_TITLE[title] || []).reduce((sum, kw) => sum + (q.includes(kw.toLowerCase()) ? 1 : 0), 0)

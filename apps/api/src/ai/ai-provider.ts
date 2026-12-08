@@ -137,6 +137,23 @@ export class HttpAiProvider implements AiProvider {
   }
 
   /**
+   * 多数厂商（含阿里云百炼）限制单次最多 10 条文本，超出会直接 400。
+   * 这里统一分批请求后拼接，调用方无需关心批次上限。
+   */
+  private async embedBatch(texts: string[], batchSize = 10) {
+    const result: number[][] = []
+    for (let i = 0; i < texts.length; i += batchSize) {
+      const data = await this.post('/embeddings', {
+        model: this.embedModel,
+        input: texts.slice(i, i + batchSize),
+      })
+      const items = (data.data as any[]).sort((a, b) => a.index - b.index)
+      result.push(...items.map((item) => item.embedding as number[]))
+    }
+    return result
+  }
+
+  /**
    * 部分厂商（如 DeepSeek）不提供 embedding 接口。
    * 未配置 LLM_EMBED_MODEL 时降级为本地哈希向量，检索质量略降但功能完整，
    * 避免因缺少向量接口导致整个问答不可用。
@@ -146,10 +163,10 @@ export class HttpAiProvider implements AiProvider {
       return texts.map((text) => hashEmbedding(text))
     }
     try {
-      const data = await this.post('/embeddings', { model: this.embedModel, input: texts })
-      return (data.data as any[]).map((item) => item.embedding as number[])
-    } catch {
+      return await this.embedBatch(texts)
+    } catch (error) {
       // 向量接口不可用时同样降级，不影响答案生成
+      console.warn(`[AI] embedding 接口调用失败，降级为本地哈希向量：${(error as Error).message}`)
       return texts.map((text) => hashEmbedding(text))
     }
   }
