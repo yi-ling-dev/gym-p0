@@ -1,7 +1,10 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Param, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
+import { CreateBookingDto, CheckInDto } from '../dto'
 
+@ApiTags('预约签到')
 @Controller('bookings')
 export class BookingsController {
   constructor(private prisma: PrismaService) {}
@@ -23,8 +26,9 @@ export class BookingsController {
   }
 
   @Post()
+  @ApiOperation({ summary: '预约（事务原子占位防超卖）' })
   @Roles('MANAGER', 'RECEPTIONIST')
-  async create(@Body() body: { scheduleId: string; memberCardId: string }, @CurrentUser() user: any) {
+  async create(@Body() body: CreateBookingDto, @CurrentUser() user: any) {
     const schedule = await this.prisma.schedule.findUniqueOrThrow({ where: { id: body.scheduleId } })
     if (schedule.status !== 'SCHEDULED') throw new BadRequestException('场次已取消')
     if (schedule.startAt <= new Date()) throw new BadRequestException('场次已开始，无法预约')
@@ -118,7 +122,8 @@ export class BookingsController {
   }
 
   @Post('check-in')
-  async checkIn(@Body() body: { code: string }, @CurrentUser() user: any) {
+  @ApiOperation({ summary: '核销签到' })
+  async checkIn(@Body() body: CheckInDto, @CurrentUser() user: any) {
     const booking = await this.prisma.booking.findUnique({ where: { code: body.code?.toUpperCase() } })
     if (!booking) throw new BadRequestException('预约码不存在')
     if (booking.status !== 'BOOKED') throw new BadRequestException('该预约已核销或已取消')

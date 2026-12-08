@@ -1,10 +1,13 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import * as bcrypt from 'bcryptjs'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
+import { CreateStaffDto, UpdateStaffDto, ResetPasswordDto } from '../dto'
 
 const ALLOWED_ROLES = ['MANAGER', 'RECEPTIONIST', 'COACH']
 
+@ApiTags('员工账号')
 @Controller('staff')
 @Roles('MANAGER')
 export class StaffController {
@@ -25,7 +28,8 @@ export class StaffController {
   }
 
   @Post()
-  async create(@Body() body: any) {
+  @ApiOperation({ summary: '创建员工账号' })
+  async create(@Body() body: CreateStaffDto) {
     const { username, password, name, role, phone } = body
     if (!username || !password || !name) {
       throw new BadRequestException('账号、密码、姓名为必填项')
@@ -52,7 +56,8 @@ export class StaffController {
   }
 
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) {
+  @ApiOperation({ summary: '编辑员工账号' })
+  async update(@Param('id') id: string, @Body() body: UpdateStaffDto, @CurrentUser() user: any) {
     const target = await this.prisma.staff.findUnique({ where: { id } })
     if (!target) throw new BadRequestException('员工不存在')
 
@@ -78,7 +83,8 @@ export class StaffController {
   }
 
   @Patch(':id/password')
-  async resetPassword(@Param('id') id: string, @Body() body: any) {
+  @ApiOperation({ summary: '重置密码' })
+  async resetPassword(@Param('id') id: string, @Body() body: ResetPasswordDto) {
     if (!body.password || body.password.length < 6) {
       throw new BadRequestException('密码至少 6 位')
     }

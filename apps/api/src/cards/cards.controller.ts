@@ -1,7 +1,10 @@
 import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
+import { CreateCardProductDto, IssueCardDto, RenewCardDto } from '../dto'
 
+@ApiTags('卡务')
 @Controller()
 export class CardsController {
   constructor(private prisma: PrismaService) {}
@@ -13,8 +16,9 @@ export class CardsController {
   }
 
   @Post('card-products')
+  @ApiOperation({ summary: '新建卡产品' })
   @Roles('MANAGER')
-  async createProduct(@Body() body: any) {
+  async createProduct(@Body() body: CreateCardProductDto) {
     return this.prisma.cardProduct.create({
       data: {
         name: body.name,
@@ -38,8 +42,9 @@ export class CardsController {
   }
 
   @Post('members/:id/cards')
+  @ApiOperation({ summary: '发卡' })
   @Roles('MANAGER', 'RECEPTIONIST')
-  async issueCard(@Param('id') memberId: string, @Body() body: { productId: string }, @CurrentUser() user: any) {
+  async issueCard(@Param('id') memberId: string, @Body() body: IssueCardDto, @CurrentUser() user: any) {
     const product = await this.prisma.cardProduct.findUniqueOrThrow({ where: { id: body.productId } })
     const now = new Date()
     const validTo = product.validityDays ? new Date(now.getTime() + product.validityDays * 86400000) : null
@@ -92,8 +97,9 @@ export class CardsController {
   }
 
   @Patch('cards/:id/renew')
+  @ApiOperation({ summary: '续费/延期' })
   @Roles('MANAGER', 'RECEPTIONIST')
-  async renew(@Param('id') id: string, @Body() body: { days?: number; times?: number; sessions?: number }) {
+  async renew(@Param('id') id: string, @Body() body: RenewCardDto) {
     const card = await this.prisma.memberCard.findUniqueOrThrow({ where: { id } })
     const base = card.validTo && card.validTo > new Date() ? card.validTo : new Date()
     return this.prisma.memberCard.update({

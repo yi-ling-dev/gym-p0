@@ -1,7 +1,10 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { Roles } from '../common'
+import { CreateMemberDto, UpdateMemberDto } from '../dto'
 
+@ApiTags('会员')
 @Controller('members')
 export class MembersController {
   constructor(private prisma: PrismaService) {}
@@ -27,8 +30,9 @@ export class MembersController {
   }
 
   @Post()
+  @ApiOperation({ summary: '新建会员' })
   @Roles('MANAGER', 'RECEPTIONIST')
-  async create(@Body() body: any) {
+  async create(@Body() body: CreateMemberDto) {
     return this.prisma.member.create({
       data: {
         name: body.name,
@@ -43,8 +47,9 @@ export class MembersController {
   }
 
   @Patch(':id')
+  @ApiOperation({ summary: '编辑会员' })
   @Roles('MANAGER', 'RECEPTIONIST')
-  async update(@Param('id') id: string, @Body() body: any) {
+  async update(@Param('id') id: string, @Body() body: UpdateMemberDto) {
     const { name, gender, birthDate, emergencyName, emergencyPhone, healthNotes, status } = body
     return this.prisma.member.update({
       where: { id },

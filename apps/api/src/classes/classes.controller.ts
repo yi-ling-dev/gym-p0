@@ -1,7 +1,10 @@
 import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
+import { CreateTemplateDto, CreateScheduleDto } from '../dto'
 
+@ApiTags('课程排期')
 @Controller()
 export class ClassesController {
   constructor(private prisma: PrismaService) {}
@@ -12,8 +15,9 @@ export class ClassesController {
   }
 
   @Post('class-templates')
+  @ApiOperation({ summary: '新建课程模板' })
   @Roles('MANAGER')
-  async createTemplate(@Body() body: any) {
+  async createTemplate(@Body() body: CreateTemplateDto) {
     return this.prisma.classTemplate.create({
       data: {
         name: body.name,
@@ -49,8 +53,9 @@ export class ClassesController {
   }
 
   @Post('schedules')
+  @ApiOperation({ summary: '排课（新增场次）' })
   @Roles('MANAGER')
-  async createSchedule(@Body() body: any) {
+  async createSchedule(@Body() body: CreateScheduleDto) {
     const tpl = await this.prisma.classTemplate.findUniqueOrThrow({ where: { id: body.templateId } })
     const startAt = new Date(body.startAt)
     const endAt = new Date(startAt.getTime() + tpl.durationMin * 60000)

@@ -1,7 +1,10 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common'
+import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
+import { RequestLeaveDto, ReviewLeaveDto } from '../dto'
 
+@ApiTags('教练工作台')
 @Controller('coach')
 export class CoachController {
   constructor(private prisma: PrismaService) {}
@@ -69,7 +72,8 @@ export class CoachController {
   // 教练请假：落库 + 通知店长
   @Post('leaves')
   @Roles('COACH')
-  async requestLeave(@Body() body: { scheduleId: string; reason: string }, @CurrentUser() user: any) {
+  @ApiOperation({ summary: '提交请假申请' })
+  async requestLeave(@Body() body: RequestLeaveDto, @CurrentUser() user: any) {
     const schedule = await this.prisma.schedule.findUniqueOrThrow({ where: { id: body.scheduleId } })
     if (schedule.coachId !== user.sub) throw new ForbiddenException('只能对自己的课程请假')
     if (schedule.status !== 'SCHEDULED') throw new BadRequestException('该场次已取消')
@@ -122,7 +126,8 @@ export class CoachController {
   // 店长审批请假
   @Patch('leaves/:id/review')
   @Roles('MANAGER')
-  async reviewLeave(@Param('id') id: string, @Body() body: { approve: boolean }, @CurrentUser() user: any) {
+  @ApiOperation({ summary: '审批请假（店长）' })
+  async reviewLeave(@Param('id') id: string, @Body() body: ReviewLeaveDto, @CurrentUser() user: any) {
     const leave = await this.prisma.coachLeave.update({
       where: { id },
       data: { status: body.approve ? 'APPROVED' : 'REJECTED' },
