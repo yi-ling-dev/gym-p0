@@ -21,7 +21,8 @@ export class FinanceController {
   async consumptions(@Query('from') from?: string, @Query('to') to?: string) {
     return this.prisma.consumption.findMany({
       where: from || to ? { createdAt: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : undefined,
-      include: { card: true, booking: true },
+      // 带上持卡会员，流水才能定位到是谁的卡被扣次
+      include: { card: { include: { member: true } }, booking: true },
       orderBy: { createdAt: 'desc' },
       take: 500,
     })

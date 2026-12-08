@@ -51,7 +51,8 @@ body { background: var(--app-bg); color: var(--app-ink); font-family: var(--el-f
 .stat-card .foot { font-size: 12px; color: var(--app-muted); margin-top: 12px; }
 .stat-card .icon { position: absolute; right: 20px; top: 18px; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 20px; }
 /* 可点击统计卡（筛选器 / 快捷入口） */
-.stat-card.clickable { cursor: pointer; user-select: none; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+/* 只有 hover 位移保留过渡；选中态的边框/阴影 80ms 内完成，避免点击后高亮"慢慢变"造成的迟滞感 */
+.stat-card.clickable { cursor: pointer; user-select: none; transition: transform .18s ease, box-shadow .08s ease, border-color .08s ease; }
 .stat-card.clickable:hover { transform: translateY(-3px); box-shadow: 0 12px 26px rgba(24, 39, 75, .1); border-color: #d9d7fb; }
 .stat-card.clickable:active { transform: translateY(-1px); }
 .stat-card.clickable.active { border-color: var(--tone, #4f46e5); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone, #4f46e5) 16%, transparent), var(--app-shadow); }
