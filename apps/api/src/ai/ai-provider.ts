@@ -203,9 +203,21 @@ export class HttpAiProvider implements AiProvider {
   }
 
   async weeklyReport(details: Record<string, unknown>): Promise<string> {
+    const fields = Object.entries(details)
+      .map(([key, value]) => `- ${key}: ${value}`)
+      .join('\n')
     return this.chat([
-      { role: 'system', content: '你是健身房店长助理，根据经营数据写一段简短、可执行的中文周报，分点说明，不要夸大。' },
-      { role: 'user', content: JSON.stringify(details) },
+      {
+        role: 'system',
+        content: [
+          '你是健身房店长助理，根据下方提供的经营数据写一段简短、可执行的中文周报，分点说明。',
+          '铁律：只能引用下方明确给出的字段数值。',
+          '严禁编造或推算未提供的指标，包括但不限于：环比变化、客单价、课程类型占比、渠道来源、体验客户数、目标值、阈值对比。',
+          '如果某个维度没有数据，就不要写，不要用"持平""略有下降"之类没有依据的表述。',
+          '建议部分只允许基于已有数据做定性判断，并明确标注为建议。',
+        ].join('\n'),
+      },
+      { role: 'user', content: `本周经营数据（仅这些字段可用）：\n${fields}` },
     ])
   }
 
