@@ -35,6 +35,7 @@ model Member {
   cards          MemberCard[]
   bookings       Booking[]
   saleOrders     SaleOrder[]
+  waitlists      Waitlist[]
 }
 
 model CardProduct {
@@ -69,6 +70,7 @@ model MemberCard {
   bookings         Booking[]
   saleOrders       SaleOrder[]
   consumptions     Consumption[]
+  waitlists        Waitlist[]
 
   @@index([memberId])
   @@index([status])
@@ -103,6 +105,7 @@ model Schedule {
   template   ClassTemplate @relation(fields: [templateId], references: [id])
   bookings   Booking[]
   leaves     CoachLeave[]
+  waitlists  Waitlist[]
 
   @@index([startAt])
   @@index([status])
@@ -188,4 +191,64 @@ model CoachLeave {
   schedule   Schedule @relation(fields: [scheduleId], references: [id])
 
   @@index([coachId])
+}
+
+// ====== 智能化扩展 ======
+
+/// 每日经营指标聚合表：与分析查询解耦，由定时任务幂等物化
+model AnalyticsDaily {
+  id            String   @id @default(cuid())
+  date          String   @unique
+  revenue       Decimal  @default(0)
+  newMembers    Int      @default(0)
+  activeMembers Int      @default(0)
+  bookings      Int      @default(0)
+  checkIns      Int      @default(0)
+  noShows       Int      @default(0)
+  cancellations Int      @default(0)
+  capacity      Int      @default(0)
+  booked        Int      @default(0)
+  createdAt     DateTime @default(now())
+}
+
+/// 候补队列：满员预约进入排队，取消时按创建时间自动补位
+model Waitlist {
+  id           String     @id @default(cuid())
+  scheduleId   String
+  memberId     String
+  memberCardId String
+  status       String     @default("WAITING")
+  createdAt    DateTime   @default(now())
+  promotedAt   DateTime?
+  schedule     Schedule   @relation(fields: [scheduleId], references: [id])
+  member       Member     @relation(fields: [memberId], references: [id])
+  card         MemberCard @relation(fields: [memberCardId], references: [id])
+
+  @@index([scheduleId, status, createdAt])
+  @@index([memberId])
+}
+
+/// 知识库切片：embedding 以 JSON 数组存储于 SQLite，避免引入向量数据库
+model KnowledgeChunk {
+  id        String   @id @default(cuid())
+  category  String
+  title     String
+  content   String
+  embedding String
+  createdAt DateTime @default(now())
+
+  @@index([category])
+}
+
+/// AI 调用审计：所有 AI 输出留痕，便于人工复核
+model AiAuditLog {
+  id        String   @id @default(cuid())
+  staffId   String?
+  type      String
+  prompt    String
+  answer    String
+  citations String?
+  createdAt DateTime @default(now())
+
+  @@index([type])
 }

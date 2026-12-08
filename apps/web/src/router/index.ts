@@ -10,6 +10,7 @@ import Dashboard from '../views/Dashboard.vue'
 import Staff from '../views/Staff.vue'
 import MySchedule from '../views/MySchedule.vue'
 import Attendance from '../views/Attendance.vue'
+import AiAssistant from '../views/AiAssistant.vue'
 
 const MANAGER = ['MANAGER']
 const FRONT = ['MANAGER', 'RECEPTIONIST']
@@ -28,6 +29,7 @@ export const router = createRouter({
         { path: 'members', component: Members, meta: { roles: FRONT } },
         { path: 'schedule', component: Schedule, meta: { roles: FRONT } },
         { path: 'bookings', component: Bookings, meta: { roles: FRONT } },
+        { path: 'ai', component: AiAssistant, meta: { roles: FRONT } },
         { path: 'finances', component: Finances, meta: { roles: MANAGER } },
         { path: 'leave-review', component: () => import('../views/LeaveReview.vue'), meta: { roles: MANAGER } },
         { path: 'staff', component: Staff, meta: { roles: MANAGER } },

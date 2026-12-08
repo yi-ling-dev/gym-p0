@@ -19,6 +19,22 @@
       </div>
     </section>
 
+    <section class="panel" style="margin-bottom: 18px">
+      <div class="panel-head">
+        <div><h2>候补队列</h2><div class="sub">满员自动排队，取消预约时按时间顺序补位并通知</div></div>
+        <el-tag type="warning" size="small">{{ waitlist.length }} 人排队中</el-tag>
+      </div>
+      <div class="panel-body slim">
+        <div v-if="!waitlist.length" class="empty"><el-icon :size="30"><Clock /></el-icon><span>暂无候补会员</span></div>
+        <div v-for="item in waitlist.slice(0, 8)" :key="item.id" class="wait-row">
+          <div><b>{{ item.member?.name }}</b><span>{{ item.member?.phone }}</span></div>
+          <div class="wait-class">{{ item.schedule?.title }} · {{ item.schedule?.startAt?.replace('T', ' ').slice(5, 16) }}</div>
+          <div class="wait-time">{{ item.createdAt.replace('T', ' ').slice(5, 16) }}</div>
+          <el-button link type="danger" @click="cancelWait(item)">移出</el-button>
+        </div>
+      </div>
+    </section>
+
     <div class="stat-grid four">
       <div class="stat-card clickable" :class="{ active: statusFilter === 'ALL' }" style="--tone:#4f46e5" @click="statusFilter = 'ALL'"><div class="icon icon-blue"><el-icon :size="19"><Ticket /></el-icon></div><div class="label">全部预约</div><div class="value">{{ list.length }}</div><div class="foot">点击查看全部</div></div>
       <div class="stat-card clickable" :class="{ active: statusFilter === 'BOOKED' }" style="--tone:#f59e0b" @click="statusFilter = 'BOOKED'"><div class="icon icon-amber"><el-icon :size="19"><Clock /></el-icon></div><div class="label">待签到</div><div class="value">{{ count('BOOKED') }}</div><div class="foot">已预约未到店</div></div>
@@ -62,7 +78,11 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <template #footer><el-button @click="bookingVisible = false">取消</el-button><el-button type="primary" @click="create">确认预约</el-button></template>
+      <template #footer>
+        <el-button @click="bookingVisible = false">取消</el-button>
+        <el-button @click="joinWaitlist">满员时加入候补</el-button>
+        <el-button type="primary" @click="create">确认预约</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
@@ -84,6 +104,7 @@ const checkCode = ref('')
 const bookingVisible = ref(false)
 const schedules = ref<any[]>([])
 const cards = ref<any[]>([])
+const waitlist = ref<any[]>([])
 const form = reactive<any>({ scheduleId: '', memberCardId: '' })
 
 const statusLabel: Record<string, string> = { BOOKED: '已预约', CHECKED_IN: '已签到', CANCELLED: '已取消', NO_SHOW: '爽约' }
@@ -97,7 +118,12 @@ const filtered = computed(() => statusFilter.value === 'ALL' ? list.value : list
 async function load() {
   loading.value = true
   try {
-    list.value = await api.bookings(route.query.scheduleId ? { scheduleId: route.query.scheduleId } : {}) as any[]
+    const [bookings, waiting] = await Promise.all([
+      api.bookings(route.query.scheduleId ? { scheduleId: route.query.scheduleId } : {}),
+      api.waitlist(),
+    ]) as any[]
+    list.value = bookings
+    waitlist.value = waiting
   } finally { loading.value = false }
 }
 async function checkIn() {
@@ -106,7 +132,24 @@ async function checkIn() {
 }
 async function cancel(row: any) {
   await ElMessageBox.confirm('确认取消该预约？开课前 2 小时以上可退还扣次。', '取消预约', { type: 'warning' })
-  await api.cancelBooking(row.id); ElMessage.success('已取消'); load()
+  const result: any = await api.cancelBooking(row.id)
+  if (result?.promotion?.promoted) {
+    ElMessage.success(`已取消，候补会员已自动补位（预约码 ${result.promotion.code}）`)
+  } else {
+    ElMessage.success('已取消')
+  }
+  load()
+}
+async function joinWaitlist() {
+  await api.joinWaitlist({ scheduleId: form.scheduleId, memberCardId: form.memberCardId })
+  ElMessage.success('已加入候补队列，有空位会自动占位并通知')
+  bookingVisible.value = false
+  load()
+}
+async function cancelWait(item: any) {
+  await api.cancelWaitlist(item.id)
+  ElMessage.success('已移出候补队列')
+  load()
 }
 async function openBooking() {
   schedules.value = await api.schedules() as any[]
@@ -138,6 +181,12 @@ onMounted(load)
 .c-title { font-size: 13px; font-weight: 600; }
 .c-sub { font-size: 11px; color: var(--app-muted); margin-top: 3px; }
 .code { background: #f2f4f8; color: #4f46e5; padding: 4px 9px; border-radius: 6px; font-size: 12px; letter-spacing: 1px; font-family: var(--el-font-mono); }
+.wait-row { display: flex; align-items: center; gap: 18px; padding: 10px 0; border-bottom: 1px solid var(--app-line); font-size: 12px; }
+.wait-row:last-child { border-bottom: none; }
+.wait-row b { font-size: 13px; }
+.wait-row span { color: var(--app-muted); margin-left: 8px; }
+.wait-class { flex: 1; color: var(--app-muted); }
+.wait-time { color: var(--app-muted); }
 .muted { color: var(--app-muted); }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 50px 0; color: #b8bece; font-size: 13px; }
 </style>

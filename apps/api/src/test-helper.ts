@@ -14,6 +14,10 @@ export async function createTestApp(): Promise<INestApplication> {
 
 /** 清空所有业务表（按外键依赖顺序） */
 export async function resetDb(prisma: PrismaService) {
+  await prisma.aiAuditLog.deleteMany({})
+  await prisma.knowledgeChunk.deleteMany({})
+  await prisma.waitlist.deleteMany({})
+  await prisma.analyticsDaily.deleteMany({})
   await prisma.notification.deleteMany({})
   await prisma.consumption.deleteMany({})
   await prisma.checkIn.deleteMany({})

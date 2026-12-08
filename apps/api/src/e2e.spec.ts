@@ -308,4 +308,79 @@ describe('健身房管理系统 E2E 测试', () => {
       check('短密码返回 400', res.status === 400)
     })
   })
+
+  // ============ 9. 候补队列自动补位 ============
+  describe('候补队列', () => {
+    it('满员加入候补，取消预约后自动补位且通知新学员', async () => {
+      const schedule = await prisma.schedule.create({
+        data: {
+          templateId: data.tpl.id, coachId: data.coach.id, coachName: data.coach.name,
+          title: '候补测试课', type: 'GROUP',
+          startAt: new Date(Date.now() + 6 * 86400000), endAt: new Date(Date.now() + 6 * 86400000 + 3600000),
+          capacity: 1,
+        },
+      })
+      const first = await request(app).post('/bookings').set(auth(frontToken))
+        .send({ scheduleId: schedule.id, memberCardId: data.cards[0] })
+      check('首位预约成功', first.status === 201)
+
+      const joined = await request(app).post('/waitlist').set(auth(frontToken))
+        .send({ scheduleId: schedule.id, memberCardId: data.cards[1] })
+      check('满员后加入候补成功', joined.status === 201)
+      const duplicate = await request(app).post('/waitlist').set(auth(frontToken))
+        .send({ scheduleId: schedule.id, memberCardId: data.cards[1] })
+      check('重复候补被拒绝', duplicate.status === 409)
+
+      const bookingsRes = await request(app).get(`/bookings?scheduleId=${schedule.id}`).set(auth(frontToken))
+      const firstBooking = (bookingsRes.body as any[]).find(b => b.memberCardId === data.cards[0])
+      const cancelled = await request(app).delete(`/bookings/${firstBooking.id}`).set(auth(frontToken))
+      check('取消预约成功', cancelled.status === 200)
+      check('返回自动补位结果', cancelled.body.promotion?.promoted === true)
+
+      const list = await request(app).get(`/waitlist?scheduleId=${schedule.id}`).set(auth(frontToken))
+      check('候补记录已处理', (list.body as any[]).length === 0)
+      const updated = await prisma.schedule.findUniqueOrThrow({ where: { id: schedule.id } })
+      check('补位后 bookedCount 仍为 1', updated.bookedCount === 1)
+      const promotedBooking = await prisma.booking.findFirst({
+        where: { scheduleId: schedule.id, memberCardId: data.cards[1], status: 'BOOKED' },
+      })
+      check('候补会员自动生成预约', !!promotedBooking)
+      const notice = await prisma.notification.findFirst({
+        where: { type: 'WAITLIST_PROMOTED', targetId: (await prisma.memberCard.findUniqueOrThrow({ where: { id: data.cards[1] } })).memberId },
+      })
+      check('候补会员收到通知', !!notice)
+    })
+  })
+
+  // ============ 10. 经营分析与 AI 助手 ============
+  describe('经营分析与 AI 助手', () => {
+    it('指标物化幂等且驾驶舱接口返回完整结构', async () => {
+      const first = await request(app).post('/analytics/rebuild').set(auth(adminToken))
+      const second = await request(app).post('/analytics/rebuild').set(auth(adminToken))
+      check('首次物化成功', first.status === 201)
+      check('重复物化成功', second.status === 201)
+      const overview = await request(app).get('/analytics/overview?days=30').set(auth(frontToken))
+      check('驾驶舱接口返回 200', overview.status === 200)
+      check('包含每日趋势', Array.isArray(overview.body.daily))
+      check('包含时段热力图', Array.isArray(overview.body.heatmap))
+      check('包含教练负荷', Array.isArray(overview.body.coaches))
+      check('包含汇总指标', typeof overview.body.totals?.attendanceRate === 'number')
+      const count = await prisma.analyticsDaily.count()
+      check('重复物化不产生重复日期', count === new Set((await prisma.analyticsDaily.findMany()).map(r => r.date)).size)
+    })
+
+    it('知识问答带出处，受限问数只返回预定义指标', async () => {
+      const rebuilt = await request(app).post('/ai/rebuild-knowledge').set(auth(adminToken))
+      check('知识索引重建成功', rebuilt.status === 201)
+      const ask = await request(app).post('/ai/ask').set(auth(frontToken)).send({ question: '年卡退卡规则是什么' })
+      check('问答接口返回 201', ask.status === 201)
+      check('回答带出处', (ask.body.citations as string[]).some(c => c.includes('年卡退卡')))
+      const query = await request(app).post('/ai/query').set(auth(frontToken)).send({ question: '最近营收多少' })
+      check('问数接口返回 201', query.status === 201)
+      check('识别为营收指标', query.body.metric?.key === 'revenue')
+      const report = await request(app).post('/ai/weekly-report').set(auth(adminToken))
+      check('周报生成成功', report.status === 201)
+      check('周报包含经营结论', String(report.body.report).includes('经营'))
+    })
+  })
 })

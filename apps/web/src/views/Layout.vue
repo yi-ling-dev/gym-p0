@@ -110,12 +110,13 @@ const businessNav = computed(() => {
     { path: '/members', label: '会员管理', icon: 'User' },
     { path: '/schedule', label: '课程与排期', icon: 'Calendar' },
     { path: '/bookings', label: '预约与签到', icon: 'Ticket' },
+    { path: '/ai', label: '智能助手', icon: 'MagicStick' },
   ]
 })
 
 const titleMap: Record<string, string> = {
   '/': '数据概览', '/members': '会员管理', '/schedule': '课程与排期',
-  '/bookings': '预约与签到', '/finances': '财务记录', '/notifications': '站内信',
+  '/bookings': '预约与签到', '/ai': '智能助手', '/finances': '财务记录', '/notifications': '站内信',
   '/staff': '员工账号', '/my-schedule': '我的课表', '/attendance': '出勤点名', '/leave-review': '请假审批',
 }
 const leavePending = ref(0)

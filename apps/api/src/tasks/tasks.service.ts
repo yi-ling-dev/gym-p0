@@ -1,12 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { Cron, CronExpression } from '@nestjs/schedule'
 import { PrismaService } from '../prisma.service'
+import { AnalyticsService } from '../analytics/analytics.service'
 
 @Injectable()
 export class TasksService {
   private readonly logger = new Logger(TasksService.name)
 
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private readonly analytics: AnalyticsService) {}
+
+  @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  async refreshAnalytics() {
+    // 只重算最近 7 天，历史日期保持不动；upsert 保证幂等
+    await this.analytics.materialize(new Date(Date.now() - 7 * 86400000))
+  }
 
   @Cron(CronExpression.EVERY_HOUR)
   async expireCards() {

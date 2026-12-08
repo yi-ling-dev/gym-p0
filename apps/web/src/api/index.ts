@@ -55,6 +55,16 @@ export const api = {
   resetStaffPassword: (id: string, password: string) => http.patch(`/staff/${id}/password`, { password }),
   saleOrders: () => http.get('/finance/sales'),
   consumptions: () => http.get('/finance/consumptions'),
+  // 智能化
+  analytics: (days = 30) => http.get('/analytics/overview', { params: { days } }),
+  rebuildAnalytics: () => http.post('/analytics/rebuild'),
+  waitlist: (scheduleId?: string) => http.get('/waitlist', { params: { scheduleId } }),
+  joinWaitlist: (data: any) => http.post('/waitlist', data),
+  cancelWaitlist: (id: string) => http.delete(`/waitlist/${id}`),
+  aiAsk: (question: string) => http.post('/ai/ask', { question }),
+  aiQuery: (question: string) => http.post('/ai/query', { question }),
+  aiWeeklyReport: () => http.post('/ai/weekly-report'),
+  aiKnowledge: () => http.get('/ai/knowledge'),
   // 教练专属
   coachSchedules: (params?: any) => http.get('/coach/schedules', { params }),
   coachStudents: (params?: any) => http.get('/coach/students', { params }),

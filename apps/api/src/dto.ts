@@ -231,3 +231,27 @@ export class ResetPasswordDto {
   @IsString() @MinLength(6)
   password: string
 }
+
+// ============ 候补队列 ============
+export class CreateWaitlistDto {
+  @ApiProperty({ description: '场次 ID' })
+  @IsString() @IsNotEmpty()
+  scheduleId: string
+
+  @ApiProperty({ description: '会员卡 ID' })
+  @IsString() @IsNotEmpty()
+  memberCardId: string
+}
+
+// ============ AI 助手 ============
+export class AskAiDto {
+  @ApiProperty({ example: '年卡可以退吗？' })
+  @IsString() @IsNotEmpty() @Length(1, 300)
+  question: string
+}
+
+export class QueryAiDto {
+  @ApiProperty({ example: '最近 30 天哪个时段上座率最高？' })
+  @IsString() @IsNotEmpty() @Length(1, 300)
+  question: string
+}

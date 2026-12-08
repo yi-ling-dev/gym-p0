@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { TasksService } from './tasks.service'
+import { AnalyticsModule } from '../analytics/analytics.module'
 
-@Module({ providers: [TasksService] })
+@Module({ imports: [AnalyticsModule], providers: [TasksService] })
 export class TasksModule {}

@@ -11,8 +11,27 @@ import { TasksModule } from './tasks/tasks.module'
 import { FinanceModule } from './finance/finance.module'
 import { StaffModule } from './staff/staff.module'
 import { CoachModule } from './coach/coach.module'
+import { AnalyticsModule } from './analytics/analytics.module'
+import { WaitlistModule } from './waitlist/waitlist.module'
+import { AiModule } from './ai/ai.module'
 
 @Module({
-  imports: [PrismaModule, ScheduleModule.forRoot(), AuthModule, MembersModule, CardsModule, ClassesModule, BookingsModule, NotificationsModule, TasksModule, FinanceModule, StaffModule, CoachModule],
+  imports: [
+    PrismaModule,
+    ScheduleModule.forRoot(),
+    AuthModule,
+    MembersModule,
+    CardsModule,
+    ClassesModule,
+    BookingsModule,
+    NotificationsModule,
+    TasksModule,
+    FinanceModule,
+    StaffModule,
+    CoachModule,
+    AnalyticsModule,
+    WaitlistModule,
+    AiModule,
+  ],
 })
 export class AppModule {}

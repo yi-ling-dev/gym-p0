@@ -3,11 +3,12 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger'
 import { PrismaService } from '../prisma.service'
 import { CurrentUser, Roles } from '../common'
 import { CreateBookingDto, CheckInDto } from '../dto'
+import { WaitlistService } from '../waitlist/waitlist.service'
 
 @ApiTags('预约签到')
 @Controller('bookings')
 export class BookingsController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private readonly waitlist: WaitlistService) {}
 
   @Get()
   async list(@Query('scheduleId') scheduleId?: string, @Query('memberId') memberId?: string, @Query('date') date?: string, @CurrentUser() user?: any) {
@@ -117,7 +118,9 @@ export class BookingsController {
           title: '预约取消', content: inTime ? `已取消「${schedule.title}」，扣次已退还。` : `已取消「${schedule.title}」，超过规定时间，扣次不退还。`,
         },
       })
-      return { ok: true, refunded: inTime }
+      // 与取消在同一事务内补位：要么都成功，要么都回滚
+      const promotion = await this.waitlist.promoteNext(tx, schedule)
+      return { ok: true, refunded: inTime, promotion }
     })
   }
 

@@ -1,0 +1,166 @@
+import { hashEmbedding } from './embedding'
+
+export interface AiContext {
+  title: string
+  content: string
+  category?: string
+}
+
+export interface AiAnswer {
+  answer: string
+  citations: string[]
+}
+
+export interface AiProvider {
+  readonly name: string
+  embed(texts: string[]): Promise<number[][]>
+  answer(question: string, contexts: AiContext[]): Promise<AiAnswer>
+  weeklyReport(details: Record<string, unknown>): Promise<string>
+  classifyMetric(question: string, metrics: { key: string; label: string }[]): Promise<string | null>
+}
+
+/** 无 API Key 时的离线实现：保证项目 clone 下来就能演示 */
+export class MockAiProvider implements AiProvider {
+  readonly name = 'mock'
+
+  async embed(texts: string[]) {
+    return texts.map((text) => hashEmbedding(text))
+  }
+
+  async answer(question: string, contexts: AiContext[]): Promise<AiAnswer> {
+    const overlap = (text: string) => {
+      let score = 0
+      for (const char of question.replace(/[？?，,。\s]/g, '')) {
+        if (text.includes(char)) score++
+      }
+      return score
+    }
+    const best = [...contexts].sort((a, b) => overlap(b.content) - overlap(a.content))[0]
+    if (!best) {
+      return { answer: '知识库中暂无相关资料，请联系前台确认。', citations: [] }
+    }
+    const summary = best.content.length > 140 ? `${best.content.slice(0, 140)}…` : best.content
+    return {
+      answer: `根据《${best.title}》：${summary}\n\n以上来自门店知识库，具体执行以店长确认为准。`,
+      citations: [best.title],
+    }
+  }
+
+  async weeklyReport(details: Record<string, unknown>): Promise<string> {
+    const d = details as Record<string, number>
+    return [
+      `本周经营简报（AI 生成，需店长确认）`,
+      `1. 营收 ${d.revenue ?? 0} 元，新增会员 ${d.newMembers ?? 0} 人。`,
+      `2. 预约 ${d.bookings ?? 0} 人次，签到 ${d.checkIns ?? 0} 人次，到课率 ${d.attendanceRate ?? 0}%。`,
+      `3. 爽约 ${d.noShows ?? 0} 人次，爽约率 ${d.noShowRate ?? 0}%，建议前台对高风险会员进行回访。`,
+      `4. 流失预警名单 ${d.churnRisk ?? 0} 人，建议优先联系 30 天未到店会员。`,
+    ].join('\n')
+  }
+
+  async classifyMetric(question: string, metrics: { key: string; label: string }[]): Promise<string | null> {
+    const aliases: Record<string, string[]> = {
+      revenue: ['营收', '收入', '卖了多少钱', '业绩'],
+      newMembers: ['新增会员', '新会员', '拉新'],
+      bookings: ['预约', '订课'],
+      checkIns: ['签到', '到店'],
+      attendanceRate: ['到课率', '出勤率', '签到率'],
+      noShowRate: ['爽约率', '放鸽子'],
+      churnRisk: ['流失', '召回', '预警'],
+    }
+    for (const metric of metrics) {
+      const words = [metric.label, ...(aliases[metric.key] || [])]
+      if (words.some((word) => question.includes(word))) return metric.key
+    }
+    return null
+  }
+}
+
+/** 真正调用大模型；配置 LLM_API_KEY 后自动启用 */
+export class HttpAiProvider implements AiProvider {
+  readonly name = 'http'
+
+  constructor(
+    private readonly baseUrl: string,
+    private readonly apiKey: string,
+    private readonly model: string,
+    private readonly embedModel: string,
+  ) {}
+
+  private async post(path: string, body: unknown) {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      throw new Error(`LLM 请求失败: ${response.status} ${await response.text()}`)
+    }
+    return response.json() as Promise<any>
+  }
+
+  async embed(texts: string[]) {
+    const data = await this.post('/embeddings', { model: this.embedModel, input: texts })
+    return (data.data as any[]).map((item) => item.embedding as number[])
+  }
+
+  private async chat(messages: { role: string; content: string }[]) {
+    const data = await this.post('/chat/completions', {
+      model: this.model,
+      messages,
+      temperature: 0.2,
+    })
+    return (data.choices?.[0]?.message?.content as string) || ''
+  }
+
+  async answer(question: string, contexts: AiContext[]): Promise<AiAnswer> {
+    const material = contexts
+      .map((item, index) => `[${index + 1}] ${item.title}\n${item.content}`)
+      .join('\n\n')
+    const text = await this.chat([
+      {
+        role: 'system',
+        content: '你是健身房前台助手。只能依据提供的门店资料回答问题，资料不足时明确说不知道。回答结尾列出引用的资料编号，不要编造政策。',
+      },
+      { role: 'user', content: `资料：\n${material}\n\n问题：${question}` },
+    ])
+    const citations = contexts
+      .filter((item) => text.includes(item.title))
+      .map((item) => item.title)
+    return { answer: text, citations }
+  }
+
+  async weeklyReport(details: Record<string, unknown>): Promise<string> {
+    return this.chat([
+      { role: 'system', content: '你是健身房店长助理，根据经营数据写一段简短、可执行的中文周报，分点说明，不要夸大。' },
+      { role: 'user', content: JSON.stringify(details) },
+    ])
+  }
+
+  async classifyMetric(question: string, metrics: { key: string; label: string }[]): Promise<string | null> {
+    const text = await this.chat([
+      {
+        role: 'system',
+        content: `把用户问题映射到一个指标 key，只输出 key，不匹配输出 none。可选：${metrics.map((m) => `${m.key}(${m.label})`).join('、')}`,
+      },
+      { role: 'user', content: question },
+    ])
+    const key = text.trim().replace(/[^a-zA-Z]/g, '')
+    return metrics.some((m) => m.key === key) ? key : null
+  }
+}
+
+export function createAiProvider(): AiProvider {
+  const apiKey = process.env.LLM_API_KEY
+  if (!apiKey) {
+    return new MockAiProvider()
+  }
+  return new HttpAiProvider(
+    process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
+    apiKey,
+    process.env.LLM_MODEL || 'gpt-4o-mini',
+    process.env.LLM_EMBED_MODEL || 'text-embedding-3-small',
+  )
+}
